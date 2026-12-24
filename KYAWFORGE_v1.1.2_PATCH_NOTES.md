@@ -1,87 +1,80 @@
-# KyawForge v1.1.2-spec — M0-Close Patch Notes
+# KyawForge v1.1.2-spec — Review Patch Notes (rev 2)
 
-**Base document:** KYAWFORGE_FINAL_ARCHITECTURE v1.1.1-spec
-**Result document:** KYAWFORGE_FINAL_ARCHITECTURE v1.1.2-spec
-**Action ref:** GEMINI → GPT-6 TRANSMISSION (via PM), `APPLY_PATCH_FOR_M0_CLOSE`, 2026-12-24
-**Scope:** Documentation only. No code, packages, scaffolding, CI runs, or deployment. Every module
-remains `PLANNED`.
+**Base:** KYAWFORGE_FINAL_ARCHITECTURE v1.1.1-spec
+**Result:** KYAWFORGE_FINAL_ARCHITECTURE v1.1.2-spec (rev 2)
+**Mission:** GEMINI → GPT-6 TRANSMISSION (via PM), `APPLY_PATCH_FOR_M0_CLOSE`
+**Review state:** `PATCH_READY_FOR_GPT6_REVIEW` — **M0 NOT CLOSED**
+**Scope:** Documentation only. No code, no dependencies, no scaffolding. All modules `PLANNED`.
 
-This file contains the changelog and the full text of every section changed by the patch. Unchanged
-sections are intentionally omitted.
+This file lists the changelog with exact modified sections and the resulting text. Unchanged
+sections are omitted.
 
 ---
 
-## 1. Changelog
+## 1. Changelog (exact modified sections)
 
-| # | Condition | Change applied | Sections |
+| # | Patch | Exact sections modified | Nature of change |
 |---|---|---|---|
-| C1 | ffmpeg vs. "no Rust/Python" contradiction; Windows/macOS IPC status | `ffmpeg` is now stated as an optional **OS binary**, explicitly not a TypeScript/Rust/Python module or package dependency, never bundled or installed, with fail-closed behaviour when absent. Windows/macOS IPC peer-credential check marked `TBD (R-13)` in both the module text and the platform matrix. | §0.3, §7.2, §7.13, §9.3, §17 (D-05) |
-| C2 | Dependency graph did not show the L2 → L0 edge | Added `MS --> C` (`mcp-servers → contracts`) to the Mermaid graph and stated the L2 → L0 rule next to the layering rules, so T-INT-01 checks exactly what §5.1 declares. | §5.1, §5.2 |
-| C3 | Channel binding was hand-waved | Replaced with a three-tier specification: RFC 5705 exporter (Tier 1), RFC 5929 `tls-server-end-point` (Tier 2), none (Tier 3), plus a per-command-class fail-closed table and a new terminal error `KF_ERR_CB_UNAVAILABLE`. | §10.4.3, §20, §21 |
-| C4 | Android API levels left blank | Recorded `minSdk` **26 (tentative)** and `targetSdk` **TBC on device**, in the compatibility matrix and in the PM decision list. | §10.4.4, §23 #8 |
-| C5 | Architect verdict not recorded | Added §0.1.1 Review record with verdict `CONDITIONAL_PASS`, conditions C1–C5, disposition, M0 status, and a provenance note; updated the owners table, §19.7 sign-off, the M0 milestone row, and §23 #20. | §0.1, §0.1.1, §16 (M0), §19.7, §23 #20 |
+| C1 | ffmpeg is an optional external OS executable; Windows/macOS IPC limitation | §0.3 (item 4), §7.2 (IPC bullet), §7.13 (table row + new paragraph), §9.3 (new matrix row), §17 (D-05), §18 (R-13) | Reworded; no architecture decision changed |
+| C2 | `mcp-servers → contracts` edge | §5.1 (rules sentence), §5.2 (Mermaid graph) | Added edge `MS --> C`; L2→L0 rule stated |
+| C3 | Concrete channel binding; fail closed; no silent downgrade | §10.4.3 (full replacement), §20 (new error code), §21 (defaults) | Tightened policy; Tier 3 no longer accepted by default |
+| C4 | Android SDK levels | §10.4.4 (API-level row), §23 (#8) | `minSdk` 26 tentative; `targetSdk` TBD |
+| C5 | Chief Architect verdict state | §0.1 (owners row + paragraph), §0.1.1 (review record), §16 (M0 row), §19.7 (sign-off), §23 (#20), §22.4 | Corrected from an earlier conditional-pass entry to `REQUEST_CHANGES` / `PENDING`; no approval claimed |
 
-### 1.1 Notes on correctness
+### 1.1 Preservation check
 
-- **C3 API claim is verified, not assumed.** `tls.TLSSocket.prototype.exportKeyingMaterial` exists in
-  the Node 24 baseline (`typeof` = `function`, arity 3). The document does not claim the Android TLS
-  stack exposes an equivalent exporter; Tier 2/3 and the fail-closed table cover that case.
-- **C5 does not fabricate an approval.** The relay did not include GPT-6's own verdict text. The
-  record states `CONDITIONAL_PASS` as the **PM-relayed** verdict and carries a provenance note. M0 is
-  closable once the PM confirms the verdict text.
-- **No new security claim** was added without an enforcement mechanism and a stated platform
-  limitation.
-
-### 1.2 Version bookkeeping
-
-- Header version → `v1.1.2-spec`; `Supersedes: v1.1.1-spec (and v1.1.0-spec)`.
-- Added `Patch: v1.1.2 — M0-close patch (conditions C1–C5); see §22.4`.
-- Updated remaining "v1.1.1" self-references (non-goals heading, monorepo tree entry, §15 report-only
-  statement, §16 milestone note, §19.1 baseline confirmation, §22.3 status).
-- Historical references retained deliberately: `Supersedes` line, §22.1 "v1.1.1 resolution" table, and
-  the "produced for v1.1.1 or v1.1.2" status sentence.
+| Preserved | Evidence |
+|---|---|
+| Architecture decisions | D-01…D-15 intact; only D-05 rationale extended |
+| COR-06 Secret Vault | §11.1 unchanged |
+| COR-07 Cloud Consent | §11.2 unchanged |
+| Security invariants | INV-01…INV-10 unchanged |
+| Threat model | TH-01…TH-18, TB-1…TB-6 unchanged |
+| Acceptance criteria | AC-* unchanged |
+| Error taxonomy | All prior codes intact; one added (`KF_ERR_CB_UNAVAILABLE`) |
+| Unresolved risks | R-01…R-14 intact; R-13 text extended |
 
 ---
 
-## 2. Updated Sections
+## 2. Updated Sections (resulting text)
 
-### 2.1 §0.1 Owners (changed row) and new §0.1.1
+### 2.1 §0.1 Owners row and paragraph
 
-> | Chief Architect | GPT-6 (**conditional pass**, §0.1.1) | Architecture coherence, invariant enforcement, correction resolution |
+> | Chief Architect | GPT-6 (**REQUEST_CHANGES / PENDING audit**, §0.1.1) | Architecture coherence, invariant enforcement, correction resolution |
 >
-> Chief Architect review is recorded as a **conditional pass** in §0.1.1. M0 is closable once the PM
-> confirms that verdict (§19.7). See §19 (PM approval checklist) and §23 (decisions requiring human
+> Chief Architect review is **not complete**. §0.1.1 records the current state as `REQUEST_CHANGES`
+> with the full-document audit still `PENDING`. **M0 is not closed**, and no GPT-6 approval is claimed
+> anywhere in this document. See §19 (PM approval checklist) and §23 (decisions requiring human
 > approval).
->
-> #### 0.1.1 Review record
->
+
+### 2.2 §0.1.1 Review record (full replacement)
+
 > | Field | Value |
 > |---|---|
 > | Review ref | GEMINI → GPT-6 TRANSMISSION (via PM), `APPLY_PATCH_FOR_M0_CLOSE`, 2026-12-24 |
 > | Reviewer | Gemini (Research & Review) |
-> | Architect verdict | `CONDITIONAL_PASS` |
-> | Conditions | C1 ffmpeg is an optional OS binary, Windows/macOS IPC `TBD (R-13)`; C2 add `mcp-servers → contracts` edge; C3 concrete TLS channel binding with fail-closed policy; C4 record Android `minSdk` 26 / `targetSdk` TBC; C5 record this verdict |
-> | Disposition | C1–C5 applied in v1.1.2-spec (§22.4) |
-> | M0 status | **Closable**, subject to PM confirmation of the verdict text (§19.7) |
-> | Provenance note | GPT-6's own verdict text was not attached to the relay. What is recorded here is the PM-relayed conditional pass and the conditions applied; it is not presented as an independently verified approval. |
+> | Architect verdict | `REQUEST_CHANGES` (not approved) |
+> | Review state | `PENDING` — the full-document audit by GPT-6 has not been performed |
+> | Conditions | C1 ffmpeg is an optional external OS executable, Windows/macOS IPC under R-13; C2 add `mcp-servers → contracts` edge; C3 fail-closed channel binding with no silent TLS-only downgrade; C4 `minSdk` 26 tentative, `targetSdk` TBD; C5 record the verdict state accurately |
+> | Disposition | C1–C5 applied in v1.1.2 rev 2 (§22.4); resubmitted for GPT-6 full-document audit |
+> | M0 status | **NOT CLOSED** — requires the GPT-6 audit result and PM sign-off |
+> | Provenance note | No GPT-6 approval exists. No GPT-6 verdict text was attached to the relay. This record states the review state as `REQUEST_CHANGES` / `PENDING` and does not assert, imply, or predict approval. |
 
-### 2.2 §0.3 Non-goals, item 4 (replaced)
+### 2.3 §0.3 Non-goals, item 4
 
 > 4. **No Rust/Python default modules.** The monorepo stays TypeScript. Native helpers, if ever
 >    required, are a separately approved decision (see D-14 in §17) and are not part of this baseline.
->    Optional **OS binaries** — notably `ffmpeg` — are external tools, not language modules or package
->    dependencies: KyawForge does not bundle, install, or link them, and tools that need them fail
->    closed when they are absent (§7.13).
+>    Optional **external OS executables** — notably `ffmpeg` — are **not** TypeScript, Rust, or Python
+>    runtime dependencies: KyawForge does not bundle, install, link, or vendor them, and tools that
+>    need them fail closed when they are absent (§7.13).
 
-### 2.3 §5.1 Layering rules (appended sentence)
+### 2.4 §5.1 Layering rules (appended)
 
-> Rules: dependencies point **downward only**; `contracts` imports nothing; no package may import
-> `core-daemon`; `memory-engine` is the only package allowed to touch `node:sqlite` (via its driver
-> adapter); `CLI` never imports daemon internals. `mcp-servers/*` (L2) consumes only L0 `contracts`
+> … `CLI` never imports daemon internals. `mcp-servers/*` (L2) consumes only L0 `contracts`
 > and L1 `observability`; that L2 → L0 edge is drawn explicitly in §5.2 so the layer check (T-INT-01)
 > matches this table.
 
-### 2.4 §5.2 Dependency graph (full updated block)
+### 2.5 §5.2 Dependency graph (full block)
 
 ```mermaid
 flowchart BT
@@ -122,31 +115,27 @@ flowchart BT
   AND --> C
 ```
 
-> The graph is acyclic because every edge increases layer index and no edge is declared from a lower
-> to a higher layer. CI MUST run a dependency-cycle check over `package.json` `dependencies` and fail
-> the build on any edge that violates §5.1 or introduces a cycle (`T-INT-01`). This is a static
-> check; it is specified, not implemented.
-
-### 2.5 §7.2 `core-daemon` — IPC bullet (replaced)
+### 2.6 §7.2 `core-daemon` — IPC bullet
 
 > - **IPC:** Unix domain socket with `0600` perms; peer UID checked via `SO_PEERCRED` (Linux) —
 >   `ENFORCED` on Linux; the Windows/macOS equivalent is `TBD (R-13)`.
 
-### 2.6 §7.13 Bundled MCP servers — table row and new paragraph
+### 2.7 §7.13 MCP servers — table row and paragraph
 
-> | `media-srt` | probe, extract-audio, transcode, srt read/write | `ffmpeg` is an optional **OS binary** (not a TS/Rust/Python module); not bundled; absent → fail closed; no network |
+> | `media-srt` | probe, extract-audio, transcode, srt read/write | `ffmpeg` is an optional **external OS executable** (not a TypeScript, Rust, or Python runtime dependency); not bundled; absent → fail closed; no network |
 >
-> **`ffmpeg` is not a runtime dependency.** It is an optional operating-system binary invoked as a
-> child process. No package-manager step installs it, it is not vendored, and it is not a
-> TypeScript/Rust/Python module. If it is absent or lacks a required codec, dependent tools return a
-> typed failure (`UNAVAILABLE` for the capability, `KF_ERR_TOOL_FAILED` for execution) instead of
-> degrading silently.
+> **`ffmpeg` is not a runtime dependency.** It is an optional **external OS executable** invoked as a
+> child process. No package-manager step installs it, it is not vendored, and it is not a TypeScript,
+> Rust, or Python runtime dependency. If it is absent or lacks a required codec, dependent tools
+> return a typed failure (`UNAVAILABLE` for the capability, `KF_ERR_TOOL_FAILED` for execution)
+> instead of degrading silently. Windows/macOS availability and IPC peer-credential behaviour remain
+> tracked under R-13.
 
-### 2.7 §9.3 Platform capability matrix — added row
+### 2.8 §9.3 Platform capability matrix — added row
 
 > | Local IPC peer-credential check (`SO_PEERCRED`) | `ENFORCED` | `ENFORCED` | N/A | `TBD (R-13)` |
 
-### 2.8 §10.4.3 Channel binding (full replacement)
+### 2.9 §10.4.3 Channel binding (full replacement)
 
 > #### 10.4.3 Channel binding — concrete check and fail-closed policy
 >
@@ -168,97 +157,77 @@ flowchart BT
 >   prevent replay while that certificate remains valid. It is accepted only because the certificate
 >   itself is pinned (§10.4.5).
 >
-> **Tier 3 — none.**
-> - `cb_tier = "none"`; the command is authenticated by Ed25519 plus TLS only.
+> **Tier 3 — none (not accepted by default).**
+> - `cb_tier = "none"` means the command is authenticated by Ed25519 plus TLS only, with no binding to
+>   the session. It is **not** an accepted mode unless the operator explicitly enables the audited
+>   degraded policy described below.
 >
-> **Fail-closed policy (binding).**
+> **Fail-closed policy (binding).** Channel binding is **required** for every command class. If a
+> binding cannot be established at Tier 1 or Tier 2, the command is rejected with
+> `KF_ERR_CB_UNAVAILABLE`. The daemon **never silently downgrades** to TLS-only authentication.
 >
-> | Command class | Tier 1 | Tier 2 | Tier 3 |
+> | Command class | Tier 1 | Tier 2 | Tier 3 (none) |
 > |---|---|---|---|
-> | `destructive` | Allow | Allow | **Reject** (`KF_ERR_CB_UNAVAILABLE`) |
-> | `mutate` | Allow | Allow | Reject by default; allowed only with policy `allow_no_channel_binding=true` (audited) |
-> | `read` | Allow | Allow | Allowed; tier recorded in audit |
+> | `destructive` | Allow | Allow | **Always reject** — no override exists |
+> | `mutate` | Allow | Allow | Reject (`KF_ERR_CB_UNAVAILABLE`) |
+> | `read` | Allow | Allow | Reject (`KF_ERR_CB_UNAVAILABLE`) unless the explicit, audited policy `allow_tls_only_reads=true` is set (default `false`) |
 >
-> - Any mismatch is `KF_ERR_CHANNEL_BINDING` and the command is rejected.
+> - The only non-silent exception is `allow_tls_only_reads`: opt-in, logged as an audit event on every
+>   use, surfaced by `doctor`, and **never** applicable to `mutate` or `destructive`.
+> - Any mismatch in any tier is `KF_ERR_CHANNEL_BINDING` and the command is rejected.
 > - Platform limitation, stated plainly: exporter availability is stack-dependent. Node exposes it;
 >   the Android TLS provider may not surface an RFC 5705 exporter through the standard SDK, in which
->   case the device uses Tier 2 or Tier 3 and the tier is recorded. Tier 1 is never assumed.
+>   case the device uses Tier 2 or fails closed. Tier 1 is never assumed.
 
-### 2.9 §10.4.4 Compatibility matrix — API-level row (replaced)
+### 2.10 §10.4.4 API-level row
 
-> | API level | `minSdk` **26 (tentative)** through `targetSdk` **TBC on device** (see §23 #8) |
+> | API level | `minSdk` **26 (tentative)** through `targetSdk` **TBD pending device/toolchain validation** (see §23 #8) |
 
-### 2.10 §17 Decision log — D-05 (replaced)
+### 2.11 §17 D-05
 
 > | D-05 | TypeScript-only monorepo; no Rust/Python by default | Keeps the toolchain simple; native helpers require a separate decision (D-14); optional OS binaries such as `ffmpeg` are external tools, not modules (C1) | `PROPOSED` |
 
-### 2.11 §19.7 Sign-off (replaced)
+### 2.12 §18 R-13
+
+> | R-13 | Windows/macOS isolation is weaker than Linux, and the Windows/macOS local IPC peer-credential mechanism is unspecified | Medium | Medium | `BEST_EFFORT` labels; fail closed for strict plugins; IPC peer-credential `TBD`; platform support marked planned. |
+
+### 2.13 §19.7 Sign-off
 
 > - [x] Research & Review (Gemini) accuracy review recorded (TRANSMISSION, 2026-12-24; C1–C5).
-> - [x] Chief Architect (GPT-6) verdict recorded as **`CONDITIONAL_PASS`** (§0.1.1).
-> - [x] Conditions C1–C5 applied in v1.1.2-spec (§22.4).
-> - [ ] PM confirmation of the GPT-6 verdict text (required for **unconditional** M0 close; the relay
->       did not attach GPT-6's own verdict text).
+> - [x] Chief Architect (GPT-6) review state recorded as **`REQUEST_CHANGES` / `PENDING`** (§0.1.1).
+> - [x] Conditions C1–C5 applied in v1.1.2 rev 2 (§22.4).
+> - [ ] GPT-6 full-document audit result recorded (currently **`PENDING`**).
+> - [ ] PM confirmation that M0 may close.
 > - [ ] PM signature and date: ______________________
 
-### 2.12 §20 Appendix A — added error code
+### 2.14 §21 Appendix B — defaults
 
-> | `KF_ERR_CB_UNAVAILABLE` | terminal | Channel binding required at this tier but unavailable on the platform/session. |
+> | Bridge | `allow_tls_only_reads` | `false` (audited; never for `mutate`/`destructive`) |
 
-### 2.13 §21 Appendix B — added defaults
+### 2.15 §22.4 Patch table
 
-> | Bridge | Channel-binding exporter label / length | `EXPORTER-kyawforge-cb-v1` / 32 bytes |
-> | Bridge | `allow_no_channel_binding` | `false` |
-
-### 2.14 §22.4 new subsection
-
-> ### 22.4 Patch v1.1.2 (M0 close)
+> ### 22.4 Patch v1.1.2 rev 2 (review patch)
 >
 > | # | Change | Sections |
 > |---|---|---|
-> | C1 | `ffmpeg` declared an optional OS binary (not a TS/Rust/Python module or package dependency); absence fails closed. Windows/macOS IPC peer-credential marked `TBD (R-13)`. | §0.3, §7.2, §7.13, §9.3, §17 (D-05) |
+> | C1 | `ffmpeg` declared an optional **external OS executable** (not a TypeScript, Rust, or Python runtime dependency); absence fails closed. Windows/macOS IPC peer-credential tracked under R-13. | §0.3, §7.2, §7.13, §9.3, §17 (D-05), §18 (R-13) |
 > | C2 | `mcp-servers → contracts` (L2 → L0) edge added; the L2 → L0 rule is stated so T-INT-01 matches §5.1. | §5.1, §5.2 |
-> | C3 | Channel binding made concrete: RFC 5705 exporter (Tier 1), RFC 5929 cert binding (Tier 2), none (Tier 3), with per-command-class fail-closed policy and `KF_ERR_CB_UNAVAILABLE`. | §10.4.3, §20, §21 |
-> | C4 | Android `minSdk` 26 (tentative) and `targetSdk` TBC-on-device recorded. | §10.4.4, §23 #8 |
-> | C5 | Chief Architect verdict recorded as `CONDITIONAL_PASS`, with conditions and provenance note. | §0.1, §0.1.1, §19.7 |
+> | C3 | Channel binding required for all command classes: RFC 5705 exporter (Tier 1), RFC 5929 cert binding (Tier 2); Tier 3 rejected with `KF_ERR_CB_UNAVAILABLE`; no silent TLS-only downgrade; audited `allow_tls_only_reads` exception for reads only. | §10.4.3, §20, §21 |
+> | C4 | Android `minSdk` 26 (tentative); `targetSdk` TBD pending device/toolchain validation. | §10.4.4, §23 #8 |
+> | C5 | Chief Architect review state recorded as `REQUEST_CHANGES` / `PENDING` full-document audit; no approval claimed. | §0.1, §0.1.1, §16 (M0), §19.7, §23 #20 |
 
-### 2.15 §23 Decisions requiring PM approval — rows #8 and #20 (replaced)
+### 2.16 §23 rows #8 and #20
 
-> | 8 | Android `minSdk`/`targetSdk` | `minSdk` **26 (tentative)** / `targetSdk` TBC | Confirm `minSdk` 26; set `targetSdk` after device survey | M8 |
+> | 8 | Android `minSdk`/`targetSdk` | `minSdk` **26 (tentative)** / `targetSdk` **TBD** | Confirm `minSdk` 26; determine `targetSdk` after device/toolchain validation | M8 |
 >
-> | 20 | Chief Architect review (GPT-6) | `CONDITIONAL_PASS` recorded (§0.1.1) | PM confirms verdict text, then M0 closes | M0 |
+> | 20 | Chief Architect review (GPT-6) | `REQUEST_CHANGES` / `PENDING` recorded (§0.1.1) | GPT-6 full-document audit; PM decides whether M0 may close | M0 |
 
-### 2.16 §16 Milestones — M0 row (replaced)
+### 2.17 §16 M0 row
 
-> | **M0** | Ratify v1.1.2-spec | This document circulated | Chief Architect conditional pass recorded (§0.1.1) with C1–C5 applied; PM confirms verdict and signs §19; all COR-01…COR-12 accepted; no open blocker in §18 |
+> | **M0** | Ratify v1.1.2-spec | This document circulated | **NOT CLOSED.** Requires the GPT-6 full-document audit (currently `PENDING`), PM sign-off in §19, all COR-01…COR-12 accepted, and no open blocker in §18 |
 
 ---
 
-## 3. M0 Closure Status
+## 3. Status
 
-| Condition | Status |
-|---|---|
-| C1 ffmpeg / IPC | Applied |
-| C2 graph edge | Applied |
-| C3 channel binding | Applied (Node exporter verified) |
-| C4 Android API levels | Applied (minSdk 26 tentative; targetSdk TBC) |
-| C5 verdict recorded | Applied as `CONDITIONAL_PASS` |
-
-**Remaining PM action:** confirm the GPT-6 verdict text. The relay carried the review conditions but
-not GPT-6's own verdict sentence, so the recorded verdict is explicitly marked as PM-relayed. Once
-confirmed, M0 closes.
-
-## 4. Validation Performed
-
-- Mermaid: 2 blocks, subgraphs balanced (5/5), fences balanced (6 markers).
-- Tables: all table blocks column-consistent (0 issues).
-- Headings: 151 headings, no duplicate numbers.
-- Version references: all `v1.1.1` occurrences are either the `Supersedes` line, the historical
-  §22.1 correction table, or an intentional "v1.1.1 or v1.1.2" status sentence.
-- No implementation code, no dependency installation, no repository scaffolding.
-
-## 5. Not Changed
-
-Unchanged from v1.1.1: all module statuses (`PLANNED`), the twelve COR resolutions, DB worker design,
-vault/consent model, update trust model, threat model, test matrix, and the report-only performance
-baseline.
+`PATCH_READY_FOR_GPT6_REVIEW`. M0 is **not** closed. No approval is claimed.

@@ -4,7 +4,8 @@
 **Version:** v1.1.2-spec
 **Status:** DRAFT — ARCHITECTURE SPECIFICATION ONLY
 **Supersedes:** v1.1.1-spec (and v1.1.0-spec)
-**Patch:** v1.1.2 — M0-close patch (conditions C1–C5); see §22.4
+**Patch:** v1.1.2 rev 2 — review patch C1–C5; verdict state corrected; see §22.4
+**Review state:** `PATCH_READY_FOR_GPT6_REVIEW` — M0 **NOT CLOSED**
 **Classification:** Internal / Design Baseline
 
 > **Status statement (binding).** This document is a specification, not a report. Every module is
@@ -23,11 +24,12 @@
 | Role | Owner | Responsibility |
 |---|---|---|
 | Product Manager | Aung Myo Kyaw (AmkyawDev) | Scope, priorities, milestone approval, acceptance sign-off, risk acceptance |
-| Chief Architect | GPT-6 (**conditional pass**, §0.1.1) | Architecture coherence, invariant enforcement, correction resolution |
+| Chief Architect | GPT-6 (**REQUEST_CHANGES / PENDING audit**, §0.1.1) | Architecture coherence, invariant enforcement, correction resolution |
 | Research & Review | Gemini | Standards accuracy review, threat-model challenge, test-matrix review |
 
-Chief Architect review is recorded as a **conditional pass** in §0.1.1. M0 is closable once the PM
-confirms that verdict (§19.7). See §19 (PM approval checklist) and §23 (decisions requiring human
+Chief Architect review is **not complete**. §0.1.1 records the current state as `REQUEST_CHANGES`
+with the full-document audit still `PENDING`. **M0 is not closed**, and no GPT-6 approval is claimed
+anywhere in this document. See §19 (PM approval checklist) and §23 (decisions requiring human
 approval).
 
 #### 0.1.1 Review record
@@ -36,11 +38,12 @@ approval).
 |---|---|
 | Review ref | GEMINI → GPT-6 TRANSMISSION (via PM), `APPLY_PATCH_FOR_M0_CLOSE`, 2026-12-24 |
 | Reviewer | Gemini (Research & Review) |
-| Architect verdict | `CONDITIONAL_PASS` |
-| Conditions | C1 ffmpeg is an optional OS binary, Windows/macOS IPC `TBD (R-13)`; C2 add `mcp-servers → contracts` edge; C3 concrete TLS channel binding with fail-closed policy; C4 record Android `minSdk` 26 / `targetSdk` TBC; C5 record this verdict |
-| Disposition | C1–C5 applied in v1.1.2-spec (§22.4) |
-| M0 status | **Closable**, subject to PM confirmation of the verdict text (§19.7) |
-| Provenance note | GPT-6's own verdict text was not attached to the relay. What is recorded here is the PM-relayed conditional pass and the conditions applied; it is not presented as an independently verified approval. |
+| Architect verdict | `REQUEST_CHANGES` (not approved) |
+| Review state | `PENDING` — the full-document audit by GPT-6 has not been performed |
+| Conditions | C1 ffmpeg is an optional external OS executable, Windows/macOS IPC under R-13; C2 add `mcp-servers → contracts` edge; C3 fail-closed channel binding with no silent TLS-only downgrade; C4 `minSdk` 26 tentative, `targetSdk` TBD; C5 record the verdict state accurately |
+| Disposition | C1–C5 applied in v1.1.2 rev 2 (§22.4); resubmitted for GPT-6 full-document audit |
+| M0 status | **NOT CLOSED** — requires the GPT-6 audit result and PM sign-off |
+| Provenance note | No GPT-6 approval exists. No GPT-6 verdict text was attached to the relay. This record states the review state as `REQUEST_CHANGES` / `PENDING` and does not assert, imply, or predict approval. |
 
 ### 0.2 Scope
 
@@ -61,9 +64,9 @@ This document specifies:
 3. **No GPU-first inference.** CPU is the baseline; GPU acceleration is not specified here.
 4. **No Rust/Python default modules.** The monorepo stays TypeScript. Native helpers, if ever
    required, are a separately approved decision (see D-14 in §17) and are not part of this baseline.
-   Optional **OS binaries** — notably `ffmpeg` — are external tools, not language modules or package
-   dependencies: KyawForge does not bundle, install, or link them, and tools that need them fail
-   closed when they are absent (§7.13).
+   Optional **external OS executables** — notably `ffmpeg` — are **not** TypeScript, Rust, or Python
+   runtime dependencies: KyawForge does not bundle, install, link, or vendor them, and tools that
+   need them fail closed when they are absent (§7.13).
 5. **No `node-gyp` SQLite addons.** Only built-in `node:sqlite` is permitted (§3, INV-03).
 6. **No multi-tenant or hosted server mode.** The daemon is single-user, single-host by design.
 7. **No plugin marketplace, remote plugin fetch, or auto-install of third-party code.**
@@ -1100,13 +1103,14 @@ device; hardware backing is used when present but never assumed.
 | `fs` | read, write, list, stat, move, delete | Path-jail + TOCTOU/symlink defences (§9.4); `cap.fs.*` grants |
 | `git` | status, diff, log, commit, branch, checkout | Repo-jail to a declared root; no credential prompts; no network unless `cap.net.connect` |
 | `sqlite-eval` | query, schema, explain | Read-only by default; **cannot open the daemon DB**; path-jailed to declared files |
-| `media-srt` | probe, extract-audio, transcode, srt read/write | `ffmpeg` is an optional **OS binary** (not a TS/Rust/Python module); not bundled; absent → fail closed; no network |
+| `media-srt` | probe, extract-audio, transcode, srt read/write | `ffmpeg` is an optional **external OS executable** (not a TypeScript, Rust, or Python runtime dependency); not bundled; absent → fail closed; no network |
 
-**`ffmpeg` is not a runtime dependency.** It is an optional operating-system binary invoked as a
-child process. No package-manager step installs it, it is not vendored, and it is not a
-TypeScript/Rust/Python module. If it is absent or lacks a required codec, dependent tools return a
-typed failure (`UNAVAILABLE` for the capability, `KF_ERR_TOOL_FAILED` for execution) instead of
-degrading silently.
+**`ffmpeg` is not a runtime dependency.** It is an optional **external OS executable** invoked as a
+child process. No package-manager step installs it, it is not vendored, and it is not a TypeScript,
+Rust, or Python runtime dependency. If it is absent or lacks a required codec, dependent tools
+return a typed failure (`UNAVAILABLE` for the capability, `KF_ERR_TOOL_FAILED` for execution)
+instead of degrading silently. Windows/macOS availability and IPC peer-credential behaviour remain
+tracked under R-13.
 
 **Interfaces:** standard MCP tool calls over stdio (`tools/list`, `tools/call`) per §9.1; each
 server exposes typed argument schemas from `contracts`.
@@ -1737,21 +1741,27 @@ device used.
   prevent replay while that certificate remains valid. It is accepted only because the certificate
   itself is pinned (§10.4.5).
 
-**Tier 3 — none.**
-- `cb_tier = "none"`; the command is authenticated by Ed25519 plus TLS only.
+**Tier 3 — none (not accepted by default).**
+- `cb_tier = "none"` means the command is authenticated by Ed25519 plus TLS only, with no binding to
+  the session. It is **not** an accepted mode unless the operator explicitly enables the audited
+  degraded policy described below.
 
-**Fail-closed policy (binding).**
+**Fail-closed policy (binding).** Channel binding is **required** for every command class. If a
+binding cannot be established at Tier 1 or Tier 2, the command is rejected with
+`KF_ERR_CB_UNAVAILABLE`. The daemon **never silently downgrades** to TLS-only authentication.
 
-| Command class | Tier 1 | Tier 2 | Tier 3 |
+| Command class | Tier 1 | Tier 2 | Tier 3 (none) |
 |---|---|---|---|
-| `destructive` | Allow | Allow | **Reject** (`KF_ERR_CB_UNAVAILABLE`) |
-| `mutate` | Allow | Allow | Reject by default; allowed only with policy `allow_no_channel_binding=true` (audited) |
-| `read` | Allow | Allow | Allowed; tier recorded in audit |
+| `destructive` | Allow | Allow | **Always reject** — no override exists |
+| `mutate` | Allow | Allow | Reject (`KF_ERR_CB_UNAVAILABLE`) |
+| `read` | Allow | Allow | Reject (`KF_ERR_CB_UNAVAILABLE`) unless the explicit, audited policy `allow_tls_only_reads=true` is set (default `false`) |
 
-- Any mismatch is `KF_ERR_CHANNEL_BINDING` and the command is rejected.
+- The only non-silent exception is `allow_tls_only_reads`: opt-in, logged as an audit event on every
+  use, surfaced by `doctor`, and **never** applicable to `mutate` or `destructive`.
+- Any mismatch in any tier is `KF_ERR_CHANNEL_BINDING` and the command is rejected.
 - Platform limitation, stated plainly: exporter availability is stack-dependent. Node exposes it;
   the Android TLS provider may not surface an RFC 5705 exporter through the standard SDK, in which
-  case the device uses Tier 2 or Tier 3 and the tier is recorded. Tier 1 is never assumed.
+  case the device uses Tier 2 or fails closed. Tier 1 is never assumed.
 
 #### 10.4.4 API-level and device compatibility tests
 
@@ -1759,7 +1769,7 @@ The following matrix is **UNVERIFIED until tested** and is a release gate:
 
 | Dimension | Values to test |
 |---|---|
-| API level | `minSdk` **26 (tentative)** through `targetSdk` **TBC on device** (see §23 #8) |
+| API level | `minSdk` **26 (tentative)** through `targetSdk` **TBD pending device/toolchain validation** (see §23 #8) |
 | Key backing | hardware-backed (TEE/StrongBox) and software |
 | TLS 1.3 client auth | supported and unsupported |
 | Ed25519 client cert | supported and unsupported (expect fallback to P-256) |
@@ -2409,7 +2419,7 @@ complete at v1.1.2.
 
 | Milestone | Goal | Entry criteria | Exit criteria |
 |---|---|---|---|
-| **M0** | Ratify v1.1.2-spec | This document circulated | Chief Architect conditional pass recorded (§0.1.1) with C1–C5 applied; PM confirms verdict and signs §19; all COR-01…COR-12 accepted; no open blocker in §18 |
+| **M0** | Ratify v1.1.2-spec | This document circulated | **NOT CLOSED.** Requires the GPT-6 full-document audit (currently `PENDING`), PM sign-off in §19, all COR-01…COR-12 accepted, and no open blocker in §18 |
 | **M1** | Skeleton + contracts + observability | M0 closed | Monorepo created; `contracts` + `observability` implemented; dependency-cycle check (T-INT-01) green; redaction corpus (T-SEC-05) green; no module imports `node:sqlite` except `memory-engine` |
 | **M2** | DB worker + memory-engine | M1 closed | Worker protocol implemented; pragmas asserted; UoW atomicity (T-INT-03); crash injection (T-INT-05); no-loss (T-INT-06); backup (T-INT-07); migrations (T-INT-08) all green |
 | **M3** | Secret vault | M2 closed | Key hierarchy, AES-256-GCM, HKDF subkeys, rotation, recovery, key-loss behaviour; AC-vault-01…11 green |
@@ -2470,7 +2480,7 @@ Status values: `PROPOSED` (awaiting PM), `ACCEPTED` (PM approved), `SUPERSEDED`.
 | R-10 | Unattended deployments cannot unlock the vault | High | Medium | Declared impossible; operator-supplied secret at start; locked mode fails closed. |
 | R-11 | MCP ecosystem revision drift | Medium | Medium | Negotiated revisions; reject unknown; no invented support; adapter isolation for deprecated transport. |
 | R-12 | Disk not encrypted; file perms are the only at-rest control outside the vault | Medium | Medium | Vault encrypts secrets; recommend full-disk encryption; perms `BEST_EFFORT`. |
-| R-13 | Windows/macOS isolation is weaker than Linux | Medium | Medium | `BEST_EFFORT` labels; fail closed for strict plugins; platform support marked planned. |
+| R-13 | Windows/macOS isolation is weaker than Linux, and the Windows/macOS local IPC peer-credential mechanism is unspecified | Medium | Medium | `BEST_EFFORT` labels; fail closed for strict plugins; IPC peer-credential `TBD`; platform support marked planned. |
 | R-14 | Sequence/approval state lost if primary DB is restored from an old backup | Low | High | Pre-restore watermark check; regression detection; require resync/re-pair. |
 
 ---
@@ -2525,10 +2535,10 @@ The PM (Aung Myo Kyaw) must explicitly approve each item. Unchecked items block 
 ### 19.7 Sign-off
 
 - [x] Research & Review (Gemini) accuracy review recorded (TRANSMISSION, 2026-12-24; C1–C5).
-- [x] Chief Architect (GPT-6) verdict recorded as **`CONDITIONAL_PASS`** (§0.1.1).
-- [x] Conditions C1–C5 applied in v1.1.2-spec (§22.4).
-- [ ] PM confirmation of the GPT-6 verdict text (required for **unconditional** M0 close; the relay
-      did not attach GPT-6's own verdict text).
+- [x] Chief Architect (GPT-6) review state recorded as **`REQUEST_CHANGES` / `PENDING`** (§0.1.1).
+- [x] Conditions C1–C5 applied in v1.1.2 rev 2 (§22.4).
+- [ ] GPT-6 full-document audit result recorded (currently **`PENDING`**).
+- [ ] PM confirmation that M0 may close.
 - [ ] PM signature and date: ______________________
 
 
@@ -2656,7 +2666,7 @@ canonical vocabulary (§1) is fixed.
 | Bridge | Approval pending wait | 60 s |
 | Bridge | Idempotency retention | 30 days |
 | Bridge | Channel-binding exporter label / length | `EXPORTER-kyawforge-cb-v1` / 32 bytes |
-| Bridge | `allow_no_channel_binding` | `false` |
+| Bridge | `allow_tls_only_reads` | `false` (audited; never for `mutate`/`destructive`) |
 | Bridge | Command TTL: read / mutate / destructive | 24 h / 15 min / 5 min |
 | Pairing | Nonce lifetime | 5 min |
 | Pairing | Client cert lifetime | 30 days |
@@ -2707,17 +2717,18 @@ canonical vocabulary (§1) is fixed.
 
 **Unchanged and explicitly zero.** No code, packages, scaffolding, CI runs, deployments, or
 measurements were produced for v1.1.1 or v1.1.2. Every module remains `PLANNED`. No acceptance criterion has
-been demonstrated. This version is a corrected design baseline only.
+been demonstrated. This version is a corrected design baseline only. **M0 remains open**; the patch
+is submitted as `PATCH_READY_FOR_GPT6_REVIEW`.
 
-### 22.4 Patch v1.1.2 (M0 close)
+### 22.4 Patch v1.1.2 rev 2 (review patch)
 
 | # | Change | Sections |
 |---|---|---|
-| C1 | `ffmpeg` declared an optional OS binary (not a TS/Rust/Python module or package dependency); absence fails closed. Windows/macOS IPC peer-credential marked `TBD (R-13)`. | §0.3, §7.2, §7.13, §9.3, §17 (D-05) |
+| C1 | `ffmpeg` declared an optional **external OS executable** (not a TypeScript, Rust, or Python runtime dependency); absence fails closed. Windows/macOS IPC peer-credential tracked under R-13. | §0.3, §7.2, §7.13, §9.3, §17 (D-05), §18 (R-13) |
 | C2 | `mcp-servers → contracts` (L2 → L0) edge added; the L2 → L0 rule is stated so T-INT-01 matches §5.1. | §5.1, §5.2 |
-| C3 | Channel binding made concrete: RFC 5705 exporter (Tier 1), RFC 5929 cert binding (Tier 2), none (Tier 3), with per-command-class fail-closed policy and `KF_ERR_CB_UNAVAILABLE`. | §10.4.3, §20, §21 |
-| C4 | Android `minSdk` 26 (tentative) and `targetSdk` TBC-on-device recorded. | §10.4.4, §23 #8 |
-| C5 | Chief Architect verdict recorded as `CONDITIONAL_PASS`, with conditions and provenance note. | §0.1, §0.1.1, §19.7 |
+| C3 | Channel binding required for all command classes: RFC 5705 exporter (Tier 1), RFC 5929 cert binding (Tier 2); Tier 3 rejected with `KF_ERR_CB_UNAVAILABLE`; no silent TLS-only downgrade; audited `allow_tls_only_reads` exception for reads only. | §10.4.3, §20, §21 |
+| C4 | Android `minSdk` 26 (tentative); `targetSdk` TBD pending device/toolchain validation. | §10.4.4, §23 #8 |
+| C5 | Chief Architect review state recorded as `REQUEST_CHANGES` / `PENDING` full-document audit; no approval claimed. | §0.1, §0.1.1, §16 (M0), §19.7, §23 #20 |
 
 ---
 
@@ -2735,7 +2746,7 @@ Recommendations are given, but the PM owns the choice.
 | 5 | Mid-statement cancellation (§8.6) | (a) terminate worker at hard ceiling; (b) no hard ceiling | (a) terminate | M2 |
 | 6 | Isolation levels and fail-closed (D-06) | (a) three levels + fail closed; (b) best-effort everywhere | (a) | M5 |
 | 7 | Android crypto split (D-07) | (a) Ed25519 identity + P-256 TLS; (b) Ed25519 for both | (a) | M8 |
-| 8 | Android `minSdk`/`targetSdk` | `minSdk` **26 (tentative)** / `targetSdk` TBC | Confirm `minSdk` 26; set `targetSdk` after device survey | M8 |
+| 8 | Android `minSdk`/`targetSdk` | `minSdk` **26 (tentative)** / `targetSdk` **TBD** | Confirm `minSdk` 26; determine `targetSdk` after device/toolchain validation | M8 |
 | 9 | Command TTL classes (§10.2) | 24 h / 15 min / 5 min | Approve or tighten | M8 |
 | 10 | Reorder window `W` and gap timeout `T` | 64 / 30 s | Approve or adjust | M8 |
 | 11 | Vault KDF cost (§11.1.3) | N=2^17 default, 2^15 low-RAM | Approve | M3 |
@@ -2747,7 +2758,7 @@ Recommendations are given, but the PM owns the choice.
 | 17 | MCP revisions (D-13) | (a) `2026-07-28` + `2025-06-18`; (b) latest only | (a) | M4 |
 | 18 | Windows/macOS support level | (a) planned, `BEST_EFFORT`; (b) out of scope | (a) planned | M10 |
 | 19 | Residual risk acceptance (R-01…R-14) | Accept / assign owner / block | Accept with owners for R-01, R-02, R-09 | M10 |
-| 20 | Chief Architect review (GPT-6) | `CONDITIONAL_PASS` recorded (§0.1.1) | PM confirms verdict text, then M0 closes | M0 |
+| 20 | Chief Architect review (GPT-6) | `REQUEST_CHANGES` / `PENDING` recorded (§0.1.1) | GPT-6 full-document audit; PM decides whether M0 may close | M0 |
 
 **End of specification.**
 
