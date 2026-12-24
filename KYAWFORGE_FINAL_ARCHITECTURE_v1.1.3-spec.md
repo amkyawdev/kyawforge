@@ -1,0 +1,2943 @@
+# KyawForge — Final Architecture Specification
+
+**Document ID:** KYAWFORGE_FINAL_ARCHITECTURE
+**Version:** v1.1.3-spec
+**Status:** DRAFT — ARCHITECTURE SPECIFICATION ONLY
+**Supersedes:** v1.1.2-spec (and v1.1.1, v1.1.0)
+**Patch:** v1.1.3 — GPT-6 audit corrections F1–F4; see §22.5
+**Review state:** `REQUEST_CHANGES` / `PENDING` — `PATCH_READY_FOR_GPT6_REVIEW`; M0 **NOT CLOSED**
+**Classification:** Internal / Design Baseline
+
+> **Status statement (binding).** This document is a specification, not a report. Every module is
+> **PLANNED**. There is **zero implementation**: no source code, no packages installed, no
+> repository scaffolding, no CI execution, no deployment. No statement in this document may be
+> read as "implemented", "done", "shipped", "verified in production", or "benchmarked". Where a
+> behaviour is described, it is the **required** behaviour that a future implementation must
+> satisfy and must prove by the acceptance criteria in §7 and the test matrix in §14.
+
+---
+
+## 0. Document Control
+
+### 0.1 Owners and roles
+
+| Role | Owner | Responsibility |
+|---|---|---|
+| Product Manager | Aung Myo Kyaw (AmkyawDev) | Scope, priorities, milestone approval, acceptance sign-off, risk acceptance |
+| Chief Architect | GPT-6 (**REQUEST_CHANGES / PENDING audit**, §0.1.1) | Architecture coherence, invariant enforcement, correction resolution |
+| Research & Review | Gemini | Standards accuracy review, threat-model challenge, test-matrix review |
+
+Chief Architect review is **not complete**. §0.1.1 records the current state as `REQUEST_CHANGES`
+with the full-document audit still `PENDING`. **M0 is not closed**, and no GPT-6 approval is claimed
+anywhere in this document. See §19 (PM approval checklist) and §23 (decisions requiring human
+approval).
+
+#### 0.1.1 Review record
+
+| Field | Value |
+|---|---|
+| Review ref | GEMINI → GPT-6 TRANSMISSION (via PM), `APPLY_PATCH_FOR_M0_CLOSE`, 2026-12-24; follow-up GPT-6 technical audit of v1.1.2 |
+| Reviewer | Gemini (Research & Review); GPT-6 technical audit |
+| Architect verdict | `REQUEST_CHANGES` (not approved) |
+| Review state | `PENDING` — the full-document audit of v1.1.3 has not been performed |
+| Findings applied | F1 RFC 9266 `tls-exporter` binding; F2 durable intent vs per-session proof; F3 MCP revision/session accuracy; F4 consistency and tests |
+| Disposition | F1–F4 applied in v1.1.3 (§22.5); resubmitted for GPT-6 full-document audit |
+| M0 status | **NOT CLOSED** — requires the GPT-6 audit result and PM sign-off |
+| Provenance note | No GPT-6 approval exists. The relay carried `REQUEST_CHANGES` and the findings above, not an approval. Local API probes described in §10.4.3 are not product tests, not CI runs, and not external verification. |
+
+### 0.2 Scope
+
+KyawForge is a **local-first, CPU-first** AI agent ecosystem delivered as a modular TypeScript
+monorepo, a CLI, a long-running local daemon, a set of MCP servers, and a thin Android companion.
+This document specifies:
+
+- The package layout, dependency rules, and runtime lock.
+- The interfaces, dependencies, security boundaries, and measurable acceptance criteria of every module.
+- The canonical policy vocabulary shared by daemon, CLI, Android, and profiles.
+- The resolution of the twelve mandatory corrections (COR-01 … COR-12) that block v1.1.0.
+- The threat model, test matrix, performance baseline, milestones, decision log, and risks.
+
+### 0.3 Non-goals (explicitly out of scope for v1.1.2-spec)
+
+1. **No implementation.** No code, no scaffolding, no dependency installation, no repo initialization.
+2. **No cloud-first or cloud-required path.** Cloud is an opt-in, consent-gated BYOK exception (§11.2).
+3. **No GPU-first inference.** CPU is the baseline; GPU acceleration is not specified here.
+4. **No Rust/Python default modules.** The monorepo stays TypeScript. Native helpers, if ever
+   required, are a separately approved decision (see D-14 in §17) and are not part of this baseline.
+   Optional **external OS executables** — notably `ffmpeg` — are **not** TypeScript, Rust, or Python
+   runtime dependencies: KyawForge does not bundle, install, link, or vendor them, and tools that
+   need them fail closed when they are absent (§7.13).
+5. **No `node-gyp` SQLite addons.** Only built-in `node:sqlite` is permitted (§3, INV-03).
+6. **No multi-tenant or hosted server mode.** The daemon is single-user, single-host by design.
+7. **No plugin marketplace, remote plugin fetch, or auto-install of third-party code.**
+8. **No guarantee of strong OS isolation on Termux/Android** (§9.3). Such a claim would be false.
+9. **No universal memory ceiling.** Replaced by a reproducible benchmark profile (§15).
+10. **No custom cryptography.** Only standard primitives exposed by `node:crypto`, WebCrypto, and
+    the platform TLS stack.
+
+### 0.4 How to read this document
+
+**Status legend**
+
+| Label | Meaning |
+|---|---|
+| `PLANNED` | Specified here; nothing built. Default state of every module in this version. |
+| `UNVERIFIED` | A claim that depends on a test that has not been run. Must not be presented as fact. |
+| `TBD` | Value or decision deliberately deferred; tracked in §18 or §19. |
+
+**Enforcement labels** — every security claim in this document carries exactly one:
+
+| Label | Meaning |
+|---|---|
+| `ENFORCED` | A mechanism that actively blocks the violation in the specified deployment. |
+| `BEST_EFFORT` | Mitigation that reduces but does not eliminate risk (e.g., app-layer path checks without `openat2`). |
+| `UNAVAILABLE` | The control cannot be provided on that platform; behaviour must **fail closed**. |
+| `N/A` | Not applicable to that platform. |
+
+**Requirement keywords.** MUST, MUST NOT, SHOULD, MAY are used in the RFC 2119 sense. A MUST that
+cannot be met on a platform forces **fail-closed** behaviour, never silent degradation.
+
+**Identifier scheme.** `INV-nn` invariants, `COR-nn` mandatory corrections, `TB-n` trust
+boundaries, `AC-<module>-nn` acceptance criteria, `T-<class>-nn` tests, `D-nn` decisions, `R-nn` risks.
+
+### 0.5 Table of contents
+
+1. Canonical policy vocabulary
+2. Baseline invariants and mandatory-correction resolution index
+3. Runtime lock and platform support matrix
+4. Architecture overview and trust zones
+5. Package dependency graph (acyclic) and layering rules
+6. Monorepo tree
+7. Module specifications
+8. Persistence: DB worker, transactions, SQLite contention, backup, migration
+9. MCP transport, plugin isolation, and bundled MCP servers
+10. Bridge protocol: pairing, offline queue, ordering/replay, Android cryptography
+11. Secret vault and cloud consent
+12. Update manager: trust anchors, signatures, anti-rollback, recovery
+13. Threat model and trust boundaries
+14. Test strategy and matrix
+15. Performance baseline (reproducible, report-only)
+16. Milestones M0 onward
+17. Decision log
+18. Unresolved risks
+19. PM approval checklist
+20. Appendix A — Error taxonomy
+21. Appendix B — Canonical default policy values
+22. Changes from v1.1.0-spec
+23. Decisions requiring human PM approval
+24. Appendix C — Authoritative references
+
+---
+
+## 1. Canonical Policy Vocabulary
+
+All components MUST use these exact terms. Aliases are forbidden so that policy cannot drift
+between daemon, CLI, Android, and profile files.
+
+### 1.1 Trust tiers
+
+| Term | Definition |
+|---|---|
+| `T0_LOCAL_TRUSTED` | Code the user installed and runs on their own host (daemon, bundled MCP servers, CLI). |
+| `T1_LOCAL_SANDBOXED` | Third-party plugins and any MCP server not shipped by KyawForge, executed under a declared isolation level. |
+| `T2_LAN_PAIRED` | The Android companion or another device that completed pairing (§10.1) and holds a valid device identity. |
+| `T3_REMOTE_CLOUD` | Any BYOK provider endpoint reached only under a valid consent grant (§11.2). |
+
+### 1.2 Data classes
+
+| Class | Definition | Default egress |
+|---|---|---|
+| `D0_PUBLIC` | Non-sensitive, already public. | Local-only unless a grant says otherwise. |
+| `D1_INTERNAL` | User's non-sensitive project data (paths, code, filenames). | Local-only. |
+| `D2_PERSONAL` | User content, prompts, transcripts, media. | Local-only; egress needs a `D2` grant. |
+| `D3_SECRET` | Credentials, keys, tokens, vault plaintext. | **Never** egress. No grant can authorize `D3` egress. |
+
+### 1.3 Egress policy
+
+| Term | Definition |
+|---|---|
+| `LOCAL_ONLY` | Default. No network egress. Adapters must fail if asked to reach the network. |
+| `BYOK_CONSENTED` | Egress permitted only through the egress broker, only for a matching, live consent grant. |
+
+### 1.4 Capability names (plugin / MCP tool grants)
+
+`cap.fs.read`, `cap.fs.write`, `cap.fs.delete`, `cap.git.exec`, `cap.proc.spawn`,
+`cap.net.connect`, `cap.model.invoke`, `cap.db.read`, `cap.db.write`, `cap.secret.read`,
+`cap.media.decode`, `cap.notify`, `cap.sensor.read`.
+
+Grants are **default-deny**. A manifest requests a subset; the host grants an intersection with
+the user-approved set. `cap.secret.read` is never grantable to `T1_LOCAL_SANDBOXED`.
+
+### 1.5 Approval states
+
+| State | Meaning |
+|---|---|
+| `PENDING` | Requested, awaiting user decision. |
+| `GRANTED` | Approved, not yet used. Bound to task + tool + canonical args. |
+| `CONSUMED` | Atomically used once. Cannot be reused. |
+| `EXPIRED` | Past `expires_at` without use. |
+| `REVOKED` | Withdrawn by user or policy. |
+| `DENIED` | Explicitly refused. |
+
+### 1.6 Isolation levels (plugins / MCP servers)
+
+| Level | Meaning |
+|---|---|
+| `ISO_NONE` | **Supervision only.** Spawn, monitor, restart, kill. No resource or filesystem containment. Not a sandbox. |
+| `ISO_PROCESS` | Separate OS process + rlimits + scrubbed environment + fixed cwd + stdout/stderr capture. |
+| `ISO_NAMESPACE` | `ISO_PROCESS` plus Linux namespaces, seccomp-BPF, and cgroup v2 limits. Availability-dependent. |
+
+`ISO_NAMESPACE` on Termux is `UNAVAILABLE`; Termux maximum is `ISO_PROCESS` at `BEST_EFFORT`
+(§9.3). This document never calls Termux a strong sandbox.
+
+### 1.7 Consent record terms
+
+`ConsentGrant { grant_id, provider, endpoint_host, data_class, scope[], purpose, consent_version,
+issued_at, expires_at, revoked_at, granted_by, device_id, signature }`. Evaluation is
+**most-restrictive-wins** (§11.2).
+
+### 1.8 Command terms (durable intent vs per-session proof)
+
+| Term | Meaning |
+|---|---|
+| `CommandIntent` | Durable, device-signed statement of what the user authorized. Survives offline storage and reconnect. |
+| `SessionProof` | Ephemeral proof that binds one `CommandIntent` to one live TLS session. Never persisted, never queued. |
+| `intent_hash` | `SHA-256` over the canonical `CommandIntent`, excluding its signature. |
+| `tls_exporter` | RFC 9266 `tls-exporter` value for the live connection: label `EXPORTER-Channel-Binding`, zero-length context, 32 bytes. |
+| `command_class` | `read`, `mutate`, or `destructive`; drives expiry policy and binding requirements. |
+
+### 1.9 Error taxonomy
+
+All errors are typed as `KF_ERR_<DOMAIN>_<CONDITION>` (Appendix A). Adapters MUST NOT surface raw
+driver strings as the only signal.
+
+---
+
+## 2. Baseline Invariants and Mandatory-Correction Resolution
+
+### 2.1 Invariants
+
+| ID | Invariant | Primary enforcement | Platform limitation |
+|---|---|---|---|
+| INV-01 | Local-only is the default; zero cloud egress unless an explicit, scoped, active consent grant permits BYOK. | Single egress broker chokepoint (§11.2) | In-process JS can still `import net`; strong mode uses `ISO_PROCESS` adapter host (`BEST_EFFORT` otherwise) |
+| INV-02 | Local inference only via llama.cpp/Ollama over HTTP or IPC; CPU queue bounded and serialized by policy. | Inference queue in `inference-adapters` (§7.3) | Ollama/llama.cpp scheduling is external; we bound only our submissions |
+| INV-03 | SQLite uses WAL, `foreign_keys=ON`, `busy_timeout=5000`. No raw copy of a live WAL database. | DB worker pragmas + backup API (§8) | `busy_timeout` does not guarantee zero `SQLITE_BUSY` (§8.4) |
+| INV-04 | Local MCP servers use stdio; LAN/remote use Streamable HTTP with explicit version negotiation and Origin validation. Deprecated transports only behind an isolated adapter. | `mcp-host` transport policy (§9.1) | None; protocol-level |
+| INV-05 | Filesystem tools prevent TOCTOU, symlink escape, and path-jail violations. | Path-jail resolver + `openat2(RESOLVE_BENEATH)` where available, else app-layer (`BEST_EFFORT`) (§9.4) | Node `fs` does not expose `openat2`; full prevention needs a native helper (not in baseline) |
+| INV-06 | Approval is task/tool/args-bound, short-lived, single-use, atomically consumed. | Approval store + atomic consume in DB worker tx (§8.3, §10.3) | None |
+| INV-07 | Oversized or invalid JSON is rejected, never silently truncated. | Size-checked streaming JSON-RPC framer (§9.5) | None |
+| INV-08 | Android is a thin Kotlin/Compose companion for sensors, notifications, capture, and approval. Heavy compute, filesystem, Git, and media stay on the PC daemon. | Module split (§7.9) | None |
+| INV-09 | Default-deny plugin capabilities; secrets never enter logs, audit rows, or child environments. | Capability gate + redaction filter + env scrubbing (§7.6, §11.1) | JS memory zeroization is not guaranteed (§11.1.8) |
+| INV-10 | All modules are PLANNED; no document section implies implementation. | This document | — |
+
+### 2.2 Mandatory corrections — resolution index
+
+Every correction is resolved in the cited section. "Resolution" means the requirement is fully
+specified with enforcement mechanism and platform limitation; it does **not** mean built.
+
+| ID | Correction | Resolved in | One-line resolution |
+|---|---|---|---|
+| COR-01 | Synchronous DB APIs must not touch the event loop | §8.1–§8.7 | Dedicated DB worker thread owns `DatabaseSync`; bounded queue; request/response protocol; worker owns all transactions; no async wrapper |
+| COR-02 | Separate clock-skew tolerance from command expiry | §10.2 | Distinct `issued_at` skew check (±Δ) vs `expires_at` authorization lifetime; queued commands survive offline until expiry; expired requires re-approval |
+| COR-03 | Ordering / replay / idempotency | §10.3 | Per-device FIFO + bounded reorder window; gap policy; atomic persistence of sequence + idempotency decision + effect |
+| COR-04 | Separate Ed25519 identity from TLS client certs | §10.4 | Two mechanisms, separate keys; compatibility matrix; rotation, pinning, revocation; fail-closed fallback |
+| COR-05 | `busy_timeout` ≠ no `SQLITE_BUSY` | §8.4 | Bounded retry/backoff with typed terminal errors; transaction constraints; no-loss tests |
+| COR-06 | Vault master-key provisioning and limits | §11.1 | Headless provisioning, AES-256-GCM fallback, key separation, rotation, recovery, backup, key-loss; unattended unlock declared impossible; no zeroization promise |
+| COR-07 | Cloud consent record and fail-closed evaluation | §11.2 | Full consent schema; fail closed on missing/expired/revoked/mismatch; most-restrictive-wins; scrubbing ≠ consent |
+| COR-08 | Update trust, signatures, anti-rollback | §12 | Out-of-band trust anchor; signature+digest; monotonic epoch; atomic swap; recovery journal; bundle cannot supply its own anchor |
+| COR-09 | Distinguish supervision from isolation | §9.2–§9.3 | `ISO_NONE`/`ISO_PROCESS`/`ISO_NAMESPACE`; Linux vs Termux vs Android capability matrix; `--max-old-space-size` is V8 heap only; fail closed |
+| COR-10 | MCP protocol accuracy | §9.1 | Verified revision-specific headers; transport separation; Origin validation; limits/timeout/backpressure/cancellation/session; implementation-specific details labelled |
+| COR-11 | Runtime accuracy | §3 | `node:sqlite` is Stability 1.2 (Release candidate), synchronous; Node 24 primary, Node 26 conditional |
+| COR-12 | Replace universal RSS guarantee | §15 | Reproducible ARM64 Termux low-RAM benchmark profile; report-only baseline |
+
+---
+
+## 3. Runtime Lock and Platform Support Matrix
+
+### 3.1 Runtime lock
+
+| Concern | Decision |
+|---|---|
+| Primary runtime | **Node.js 24 LTS** ("Krypton"). CI pins **v24.24.0**. Supported window: `>=24.15.0 <25.0.0`. |
+| Conditional runtime | **Node.js 26 LTS** ("Lithium"). Upstream ships v26.15.1 as LTS, but KyawForge keeps Node 26 **conditional**: it becomes supported only after the full compatibility matrix (§14.4) passes on Node 26 and the PM signs off (D-01). Until then Node 26 is unsupported, not merely "untested". |
+| Language | TypeScript, ESM, `strict` mode. No build-time code generation required for correctness. |
+| Package manager | pnpm workspaces (single lockfile, `workspace:*` protocol). |
+| SQLite | Built-in **`node:sqlite`** only. No `better-sqlite3`, no `sqlite3`, no `node-gyp`. |
+| Crypto | `node:crypto` (Ed25519, scrypt, HKDF, AES-256-GCM) and WebCrypto. No third-party crypto. |
+| Android | Kotlin + Jetpack Compose, `minSdk` and `targetSdk` recorded in §10.4.4; no native inference on device. |
+
+### 3.2 `node:sqlite` accuracy statement (COR-11)
+
+- As of Node 24.24.0 and Node 26.15.1, the `node:sqlite` module is documented at **Stability: 1.2 —
+  Release candidate**. It is **not** Stability 2 (Stable). The API surface may still change in a
+  minor release; therefore:
+  - All use of `node:sqlite` is confined to the DB worker and one thin `sqlite-driver` adapter
+    inside `memory-engine` (§8.1). No other package may import `node:sqlite`.
+  - Upgrading Node is a compatibility event, not a patch. The runtime window is pinned, and the
+    driver adapter is the single place a breaking change is absorbed.
+- `node:sqlite` exposes **synchronous** APIs (`DatabaseSync`, `StatementSync`) and an online
+  backup function (`sqlite.backup(sourceDb, path[, options])`). There is **no asynchronous API**.
+  Consequently, any design that "awaits" a query on the event loop is a defect (COR-01, §8.1).
+- `node:sqlite` is no longer behind `--experimental-sqlite` (since Node 22.13 / 23.4), but
+  "unflagged" does not mean "stable". Both facts are stated to prevent overclaiming.
+
+### 3.3 Platform support matrix
+
+| Capability | Linux (x86_64/ARM64) | Termux (Android) | Android companion | Windows/macOS |
+|---|---|---|---|---|
+| Daemon + DB worker | Supported | Supported | N/A (companion only) | Supported (planned) |
+| `ISO_NAMESPACE` plugin isolation | If kernel + tooling permit (`unshare`/`bwrap`, seccomp, cgroup v2) — `ENFORCED` when available | `UNAVAILABLE` | N/A | `UNAVAILABLE` (no namespaces) |
+| `ISO_PROCESS` isolation | `ENFORCED` | `BEST_EFFORT` | N/A | `BEST_EFFORT` (Job Objects not specified) |
+| cgroup v2 memory/CPU caps | If delegated — `ENFORCED` | `UNAVAILABLE` | N/A | `UNAVAILABLE` |
+| `openat2` path-jail | If kernel ≥ 5.6 — `ENFORCED` | Kernel may lack it — `BEST_EFFORT` | N/A | `BEST_EFFORT` |
+| Headless vault unlock | Requires interactive secret at start (§11.1.6) | Same | Same | Same |
+| TLS 1.3 client certs | Supported | Supported (client only) | Platform-dependent (§10.4.4) | Supported |
+
+`ENFORCED` in this table always means "enforced by the specified mechanism **when the capability is
+present**". When absent, the host MUST report `UNAVAILABLE` and the affected feature MUST fail
+closed (§9.3).
+
+---
+
+## 4. Architecture Overview and Trust Zones
+
+### 4.1 System context
+
+```mermaid
+flowchart LR
+  subgraph Host["User Host (PC) — T0_LOCAL_TRUSTED"]
+    CLI["CLI<br/>(thin client)"]
+    DAEMON["core-daemon<br/>(policy, orchestration)"]
+    DBW["db-worker<br/>(sole DatabaseSync owner)"]
+    VAULT["secret-vault"]
+    MEM["memory-engine"]
+    INF["inference-adapters<br/>(CPU, serialized)"]
+    MCPH["mcp-host"]
+    SBX["plugin-sandbox"]
+    UPD["update-manager"]
+    OBS["observability"]
+    LLM["llama.cpp / Ollama<br/>(loopback backend)"]
+  end
+
+  subgraph LocalServers["Bundled MCP servers — T0, stdio"]
+    FS["fs"]
+    GIT["git"]
+    SQLE["sqlite-eval"]
+    MED["media-srt"]
+  end
+
+  subgraph ThirdParty["Third-party plugins — T1_LOCAL_SANDBOXED"]
+    PLUG["plugin process"]
+  end
+
+  subgraph Device["Android companion — T2_LAN_PAIRED"]
+    APP["Kotlin/Compose app"]
+  end
+
+  subgraph Cloud["BYOK provider — T3_REMOTE_CLOUD"]
+    API["OpenAI-compatible API"]
+  end
+
+  CLI -->|"local IPC (unix socket)"| DAEMON
+  DAEMON --> MEM
+  MEM --> DBW
+  DAEMON --> INF
+  DAEMON --> MCPH
+  MCPH -->|"stdio JSON-RPC"| FS
+  MCPH -->|"stdio JSON-RPC"| GIT
+  MCPH -->|"stdio JSON-RPC"| SQLE
+  MCPH -->|"stdio JSON-RPC"| MED
+  MCPH --> SBX
+  SBX --> PLUG
+  DAEMON --> VAULT
+  DAEMON --> UPD
+  DAEMON --> OBS
+  APP -->|"Streamable HTTP + mTLS<br/>+ RFC 9266 tls-exporter proof"| DAEMON
+  DAEMON -.->|"egress broker only,<br/>live consent grant required"| API
+  INF -->|"HTTP/IPC (loopback only)"| LLM
+```
+
+Dotted edges cross a trust boundary and are gated by policy. Solid edges stay within one host or
+one explicitly paired device.
+
+### 4.2 Trust zones
+
+| Zone | Contents | Trust | Boundary control |
+|---|---|---|---|
+| Z0 | CLI process | `T0` | Local IPC with peer credential check (same UID) |
+| Z1 | Daemon, DB worker, vault, memory, update-manager | `T0` | Process separation; DB worker is the only SQLite writer |
+| Z2 | Bundled MCP servers (stdio) | `T0` | Parent-owned stdio pipes; no network |
+| Z3 | Third-party plugins | `T1` | `plugin-sandbox` isolation level; capability grant |
+| Z4 | Android companion | `T2` | Pairing, device identity, mTLS, signed commands |
+| Z5 | Cloud provider | `T3` | Egress broker + consent grant; `D3` never crosses |
+
+### 4.3 Process and thread topology
+
+- **Daemon main thread:** event loop, policy, orchestration. MUST NOT call `node:sqlite`.
+- **DB worker thread:** one per database file; owns `DatabaseSync`; serialized execution (§8).
+- **MCP server processes:** one child process per configured server, stdio pipes.
+- **Plugin processes:** isolated per `plugin-sandbox` level.
+- **Inference client:** async HTTP to localhost; CPU work happens in llama.cpp/Ollama, not here.
+
+---
+
+## 5. Package Dependency Graph (Acyclic) and Layering Rules
+
+### 5.1 Layering
+
+| Layer | Packages | May depend on |
+|---|---|---|
+| L0 | `contracts` | nothing |
+| L1 | `observability` | L0 |
+| L2 | `secret-vault`, `plugin-sandbox`, `bridge-protocol`, `inference-adapters`, `memory-engine`, `update-manager`, `mcp-servers/*` | L0–L1 (+ `secret-vault` for `mcp-host` only) |
+| L3 | `mcp-host` | L0–L2 (`plugin-sandbox`, `secret-vault`) |
+| L4 | `core-daemon` | L0–L3 |
+| L5 | `CLI`, `apps/android-bridge` | L0–L1 (`CLI`), L0 (Android schema) |
+
+Rules: dependencies point **downward only**; `contracts` imports nothing; no package may import
+`core-daemon`; `memory-engine` is the only package allowed to touch `node:sqlite` (via its driver
+adapter); `CLI` never imports daemon internals. `mcp-servers/*` (L2) consumes only L0 `contracts`
+and L1 `observability`; that L2 → L0 edge is drawn explicitly in §5.2 so the layer check (T-INT-01)
+matches this table.
+
+### 5.2 Dependency graph
+
+```mermaid
+flowchart BT
+  C["contracts (L0)"]
+  O["observability (L1)"]
+  SV["secret-vault (L2)"]
+  PS["plugin-sandbox (L2)"]
+  BP["bridge-protocol (L2)"]
+  IA["inference-adapters (L2)"]
+  ME["memory-engine (L2)"]
+  UM["update-manager (L2)"]
+  MS["mcp-servers fs/git/sqlite-eval/media-srt (L2)"]
+  MH["mcp-host (L3)"]
+  CD["core-daemon (L4)"]
+  CLI["CLI (L5)"]
+  AND["android-bridge (L5)"]
+
+  O --> C
+  SV --> O
+  PS --> O
+  BP --> O
+  IA --> O
+  ME --> O
+  UM --> O
+  MS --> C
+  MS --> O
+  MH --> PS
+  MH --> SV
+  MH --> O
+  CD --> ME
+  CD --> IA
+  CD --> MH
+  CD --> SV
+  CD --> BP
+  CD --> UM
+  CD --> O
+  CLI --> O
+  AND --> C
+```
+
+### 5.3 Acyclicity proof obligation
+
+The graph is acyclic because every edge increases layer index and no edge is declared from a lower
+to a higher layer. CI MUST run a dependency-cycle check over `package.json` `dependencies` and fail
+the build on any edge that violates §5.1 or introduces a cycle (`T-INT-01`). This is a static
+check; it is specified, not implemented.
+
+---
+
+## 6. Monorepo Tree
+
+```
+kyawforge/
+├── package.json                     # workspace root, engines.node pin, private
+├── pnpm-workspace.yaml
+├── tsconfig.base.json
+├── README.md
+├── LICENSE
+├── SECURITY.md
+├── AGENTS.md
+├── docs/
+│   ├── architecture/
+│   │   ├── KYAWFORGE_FINAL_ARCHITECTURE_v1.1.2-spec.md   # this document
+│   │   ├── adr/                                          # decision records (D-nn)
+│   │   └── threat-model.md
+│   ├── policy/
+│   │   ├── vocabulary.md                                 # §1 canonical terms
+│   │   └── defaults.md                                   # Appendix B
+│   └── runbooks/
+│       ├── vault-provisioning.md
+│       ├── update-recovery.md
+│       └── db-backup-restore.md
+├── packages/
+│   ├── contracts/                   # L0: types, schemas, wire formats, error codes
+│   │   ├── src/
+│   │   │   ├── policy/              # tiers, data classes, capabilities, isolation
+│   │   │   ├── wire/                # CommandIntent, SessionProof, Approval, Consent
+│   │   │   ├── mcp/                 # JSON-RPC + revision-specific header contracts
+│   │   │   └── errors/              # KF_ERR_* taxonomy
+│   │   └── test/
+│   ├── observability/               # L1: structured logs, redaction, metrics, audit sink
+│   │   ├── src/
+│   │   └── test/
+│   ├── secret-vault/                # L2: AES-256-GCM vault, HKDF subkeys, rotation
+│   │   ├── src/
+│   │   └── test/
+│   ├── plugin-sandbox/              # L2: ISO_NONE/PROCESS/NAMESPACE supervision
+│   │   ├── src/
+│   │   └── test/
+│   ├── bridge-protocol/             # L2: pairing, offline queue, replay, device registry
+│   │   ├── src/
+│   │   └── test/
+│   ├── inference-adapters/          # L2: llama.cpp/Ollama client, bounded CPU queue
+│   │   ├── src/
+│   │   └── test/
+│   ├── memory-engine/               # L2: SQLite schema, DB worker, migrations, backup
+│   │   ├── src/
+│   │   │   ├── driver/              # ONLY importer of node:sqlite
+│   │   │   ├── worker/              # db-worker entrypoint
+│   │   │   ├── schema/
+│   │   │   └── migration/
+│   │   └── test/
+│   ├── update-manager/              # L2: trust anchors, verify, anti-rollback, swap
+│   │   ├── src/
+│   │   └── test/
+│   ├── mcp-host/                    # L3: server lifecycle, transport policy, limits
+│   │   ├── src/
+│   │   └── test/
+│   ├── core-daemon/                 # L4: policy engine, orchestration, egress broker
+│   │   ├── src/
+│   │   │   ├── policy/
+│   │   │   ├── egress/
+│   │   │   ├── approval/
+│   │   │   ├── ipc/                 # local IPC server (CLI + bridge)
+│   │   │   └── scheduler/
+│   │   └── test/
+│   ├── cli/                         # L5: commands, local IPC client, no daemon internals
+│   │   ├── src/
+│   │   └── test/
+│   └── mcp-servers/                 # L2: bundled local servers (stdio)
+│       ├── fs/
+│       ├── git/
+│       ├── sqlite-eval/
+│       └── media-srt/
+├── apps/
+│   └── android-bridge/              # L5: Kotlin/Compose companion
+│       ├── app/
+│       ├── core-crypto/             # Ed25519 identity + mTLS client cert
+│       ├── core-bridge/             # Streamable HTTP client, offline queue
+│       └── test/
+├── test/
+│   ├── integration/
+│   ├── security/
+│   ├── compatibility/
+│   └── performance/
+├── fixtures/
+│   ├── db/                          # crash-injection, WAL snapshots
+│   ├── updates/                     # signed manifests, tampered bundles
+│   └── plugins/                     # malicious plugin corpus
+└── .github/
+    └── workflows/
+        ├── ci.yml
+        ├── compat.yml
+        └── bench.yml
+```
+
+Every directory above is a **planned** location. Creating it is a future implementation step, not
+part of this deliverable.
+
+---
+
+## 7. Module Specifications
+
+**Template.** Each module records: purpose; status (`PLANNED`); responsibilities; interfaces
+(name, direction, input, output, errors); dependencies; security boundary (mechanism + enforcement
+label + platform limitation); measurable acceptance criteria; and explicit out-of-scope items.
+No module is implemented. Acceptance criteria are the contract a future implementation must prove.
+
+### 7.1 `contracts` (L0)
+
+**Purpose.** Single source of truth for types, wire schemas, policy vocabulary, MCP revision
+contracts, and the error taxonomy. Zero runtime dependencies; zero I/O.
+
+**Status:** `PLANNED`.
+
+**Responsibilities**
+- Define trust tiers, data classes, capability names, isolation levels, approval states (§1).
+- Define wire types: `CommandIntent`, `SessionProof`, `ApprovalRequest`, `ApprovalDecision`, `ConsentGrant`,
+  `DeviceRecord`, `UpdateManifest`, `AuditEvent`.
+- Define MCP JSON-RPC message shapes and **revision-keyed** header requirements (§9.1).
+- Define `KF_ERR_*` codes and their retryability classification.
+- Provide canonical (deterministic) serialization rules used for hashing and signing.
+
+**Interfaces**
+
+| Name | Direction | Input | Output | Errors |
+|---|---|---|---|---|
+| `parseCommandIntent` | in | unknown | `CommandIntent` | `KF_ERR_WIRE_INVALID` |
+| `verifySessionProof` | in | `SessionProof`, intent, exporter | verdict | `KF_ERR_SESSION_PROOF` |
+| `canonicalize` | in | typed object | deterministic bytes | `KF_ERR_WIRE_UNSORTABLE` |
+| `parseConsentGrant` | in | unknown | `ConsentGrant` | `KF_ERR_CONSENT_MALFORMED` |
+| `mcpRevisionContract` | in | revision string | header/negotiation rules | `KF_ERR_MCP_VERSION_UNSUPPORTED` |
+| `errorClass` | in | `KF_ERR_*` | `retryable` / `terminal` / `fatal` | — |
+
+**Dependencies:** none.
+
+**Security boundary.** Validation-only. MUST reject unknown fields on security-relevant records
+(`deny_unknown`) to prevent smuggling. Canonicalization MUST be stable across platforms (UTF-8,
+sorted keys, explicit number formatting) or signatures become unverifiable.
+
+**Acceptance criteria**
+
+| ID | Criterion |
+|---|---|
+| AC-contracts-01 | 100% of §1 vocabulary terms present as exported constants; a test fails if any alias string is introduced. |
+| AC-contracts-02 | Canonicalization is byte-identical across 10k randomized objects serialized twice and across Node 24/26. |
+| AC-contracts-03 | Every `KF_ERR_*` code has exactly one retryability class; a table-driven test covers all codes. |
+| AC-contracts-04 | Unknown-field rejection is proven for `CommandIntent`, `SessionProof`, and `ConsentGrant`. |
+
+**Out of scope:** business logic, persistence, network.
+
+---
+
+### 7.2 `core-daemon` (L4)
+
+**Purpose.** Long-running local supervisor that owns policy, orchestration, the approval store,
+the egress broker, the local IPC server, and lifecycle of all subsystems.
+
+**Status:** `PLANNED`.
+
+**Responsibilities**
+- Load and merge policy from profile + CLI overrides + paired-device grants (**most-restrictive-wins**).
+- Accept local IPC from CLI (same-UID peer credential check) and LAN requests from paired devices.
+- Own the `EgressBroker`: the only component permitted to initiate outbound network I/O (§11.2).
+- Own the `ApprovalStore`: create, bind, expire, and atomically consume approvals (§8.3).
+- Route tool calls to `mcp-host`; inference to `inference-adapters`; storage to `memory-engine`.
+- Coordinate `update-manager` on startup and on schedule.
+- Emit audit events to `observability`.
+
+**Interfaces**
+
+| Name | Direction | Input | Output | Errors |
+|---|---|---|---|---|
+| `handleCliRequest` | in | IPC frame | IPC response | `KF_ERR_IPC_*` |
+| `handleDeviceRequest` | in | signed `CommandIntent` + `SessionProof` | ack + result | `KF_ERR_BRIDGE_*`, `KF_ERR_SESSION_PROOF` |
+| `requestApproval` | internal | `ApprovalRequest` | `approval_id` | `KF_ERR_APPROVAL_*` |
+| `invokeTool` | internal | tool id + args + approval ref | tool result | `KF_ERR_TOOL_*` |
+| `egress` | internal | `EgressRequest` | response | `KF_ERR_CONSENT_*` |
+| `shutdown` | in | deadline | terminal ack | `KF_ERR_SHUTDOWN_TIMEOUT` |
+
+**Dependencies:** `contracts`, `observability`, `memory-engine`, `inference-adapters`,
+`mcp-host`, `secret-vault`, `bridge-protocol`, `update-manager`.
+
+**Security boundary**
+- **Egress:** one chokepoint (`EgressBroker`). Mechanism: adapters receive a capability object, not
+  a socket. `ENFORCED` architecturally; `BEST_EFFORT` against in-process code that ignores the
+  capability. Strong mode (`ISO_PROCESS` adapter host) is `BEST_EFFORT` on Linux, `UNAVAILABLE`
+  on Termux. Limitation stated: JavaScript cannot be prevented from `import`ing `node:net` in the
+  same process; adapters are therefore treated as `T0` code and the broker is a *policy* boundary,
+  not an OS boundary, unless strong mode is enabled.
+- **IPC:** Unix domain socket with `0600` perms; peer UID checked via `SO_PEERCRED` (Linux) —
+  `ENFORCED` on Linux; the Windows/macOS equivalent is `TBD (R-13)`.
+- **Approval binding:** approval is keyed by `(task_id, tool_id, canonical_args_hash)` and consumed
+  in the same DB transaction that records the effect (`ENFORCED`, §8.3).
+
+**Acceptance criteria**
+
+| ID | Criterion |
+|---|---|
+| AC-daemon-01 | A CLI request from a different UID is rejected 100% of the time (10k attempts). |
+| AC-daemon-02 | With `LOCAL_ONLY`, zero outbound sockets are opened across the integration suite (socket-accounting hook). |
+| AC-daemon-03 | An approval consumed once cannot authorize a second invocation, including under 1k concurrent duplicates. |
+| AC-daemon-04 | Graceful shutdown completes within the deadline (default 10s) or returns `KF_ERR_SHUTDOWN_TIMEOUT`; no partially committed transaction remains. |
+| AC-daemon-05 | Policy merge is proven most-restrictive-wins over a 3-source matrix (profile × CLI × device): 100% of 64 combinations correct. |
+
+**Out of scope:** inference execution, SQLite access (delegated), plugin process control (delegated).
+
+---
+
+### 7.3 `inference-adapters` (L2)
+
+**Purpose.** CPU-first local inference client for llama.cpp/Ollama over HTTP or IPC, with a bounded,
+serialized queue. Cloud providers are optional and reachable only through the daemon's egress broker.
+
+**Status:** `PLANNED`.
+
+**Responsibilities**
+- Detect local endpoints (llama.cpp server, Ollama) on loopback; never scan the LAN by default.
+- Submit generation through a **bounded queue** with configurable concurrency (default 1) and max
+  depth (default 8); overflow returns `KF_ERR_INFERENCE_QUEUE_FULL` (never unbounded blocking).
+- Enforce per-request timeout and cancellation.
+- Stream tokens with backpressure.
+- For cloud BYOK, hand the request to `EgressBroker` rather than opening a socket.
+
+**Interfaces**
+
+| Name | Direction | Input | Output | Errors |
+|---|---|---|---|---|
+| `listLocalBackends` | in | — | backend descriptors | — |
+| `generate` | in | prompt, params, signal | token stream | `KF_ERR_INFERENCE_*` |
+| `cancel` | in | request id | ack | `KF_ERR_INFERENCE_UNKNOWN_ID` |
+| `queueStats` | in | — | depth, in-flight | — |
+
+**Dependencies:** `contracts`, `observability`. Cloud path receives a broker capability injected by
+`core-daemon`; it does not import `core-daemon`.
+
+**Security boundary**
+- Loopback-only by default; non-loopback endpoints require explicit config + consent.
+- **CPU serialization:** `ENFORCED` by our queue (we bound what we submit). The backend's own
+  threading is external and documented as such.
+- Prompt/response redaction for logs is applied by `observability` before emission.
+
+**Acceptance criteria**
+
+| ID | Criterion |
+|---|---|
+| AC-inference-01 | Queue never exceeds configured depth; the (depth+1)th concurrent submission returns `KF_ERR_INFERENCE_QUEUE_FULL` deterministically. |
+| AC-inference-02 | Cancellation releases the queue slot within 100ms of the backend ack. |
+| AC-inference-03 | With `LOCAL_ONLY`, a non-loopback endpoint is refused with `KF_ERR_EGRESS_DENIED` before any socket is opened. |
+| AC-inference-04 | A slow consumer cannot cause unbounded buffering (bounded by `highWaterMark`). |
+
+**Out of scope:** model download, GPU scheduling, quantization.
+
+---
+
+### 7.4 `memory-engine` (L2)
+
+**Purpose.** Persistence: schema, migrations, the **DB worker**, online backup, and integrity
+checks. The only package permitted to import `node:sqlite`, and only inside its driver adapter.
+
+**Status:** `PLANNED`.
+
+**Responsibilities**
+- Provide the DB worker entrypoint and the client used by other packages (§8).
+- Own schema: conversations, messages, memories, approvals, idempotency records, device sequence
+  watermarks, audit index, consent grants, update epochs.
+- Run migrations transactionally with `schema_epoch`.
+- Provide online backup (`sqlite.backup` or `VACUUM INTO`) and integrity verification.
+- Enforce pragmas on every connection: `journal_mode=WAL`, `foreign_keys=ON`, `busy_timeout=5000`.
+
+**Interfaces** (client side; the worker protocol is §8.2)
+
+| Name | Direction | Input | Output | Errors |
+|---|---|---|---|---|
+| `openDb` | in | path, options | DB client handle | `KF_ERR_DB_OPEN` |
+| `query` | in | op, params, deadline | rows | `KF_ERR_DB_*` |
+| `transaction` | in | batch of ops, mode | commit/rollback result | `KF_ERR_DB_TX_*` |
+| `backup` | in | destination | backup descriptor | `KF_ERR_DB_BACKUP` |
+| `integrityCheck` | in | — | report | `KF_ERR_DB_CORRUPT` |
+| `close` | in | deadline | ack | `KF_ERR_DB_CLOSE` |
+
+**Dependencies:** `contracts`, `observability`.
+
+**Security boundary**
+- DB file perms `0600`; directory `0700`.
+- Path-jailed to the KyawForge data dir; no arbitrary path open.
+- Secrets never stored in plaintext; vault ciphertext only (§11.1).
+
+**Acceptance criteria**
+
+| ID | Criterion |
+|---|---|
+| AC-memory-01 | `node:sqlite` appears in exactly one package (`memory-engine`) and one file (driver); a repo-wide import scan fails otherwise. |
+| AC-memory-02 | Every connection reports `journal_mode=wal`, `foreign_keys=1`, `busy_timeout=5000` in a startup assertion. |
+| AC-memory-03 | Migrations are atomic: a fault injected at every statement leaves `schema_epoch` unchanged or fully advanced, never partial. |
+| AC-memory-04 | Backup produces a copy that passes `integrity_check` 100% of the time over 100 randomized runs. |
+| AC-memory-05 | No committed data is lost under the crash-injection matrix (§14.2, `T-INT-05`). |
+
+**Out of scope:** vector search algorithm (deferred, D-08), business logic.
+
+---
+
+### 7.5 `mcp-host` (L3)
+
+**Purpose.** Lifecycle and transport manager for MCP servers: spawn stdio servers, connect to
+Streamable HTTP endpoints, negotiate protocol version, enforce limits, and enforce transport policy.
+
+**Status:** `PLANNED`.
+
+**Responsibilities**
+- Spawn bundled stdio servers as child processes with a scrubbed environment and fixed cwd.
+- Connect to LAN/remote servers over Streamable HTTP **only** when policy allows, with explicit
+  version negotiation and Origin validation (§9.1).
+- Enforce per-request timeout, max message size, concurrency limit, and backpressure.
+- Implement cancellation using the MCP cancellation notification.
+- Never mix transport contracts: deprecated HTTP+SSE only through an isolated `legacy-sse` adapter.
+
+**Interfaces**
+
+| Name | Direction | Input | Output | Errors |
+|---|---|---|---|---|
+| `registerServer` | in | server config | server handle | `KF_ERR_MCP_CONFIG` |
+| `start` / `stop` | in | server id | state | `KF_ERR_MCP_LIFECYCLE` |
+| `listTools` | in | server id | tool descriptors | `KF_ERR_MCP_PROTOCOL` |
+| `callTool` | in | server id, tool, args, signal | result | `KF_ERR_MCP_*` |
+| `cancel` | in | request id | ack | `KF_ERR_MCP_UNKNOWN_ID` |
+
+**Dependencies:** `contracts`, `observability`, `plugin-sandbox`, `secret-vault`.
+
+**Security boundary**
+- Transport policy table is `ENFORCED` by construction (separate code paths per transport).
+- Origin allowlist for Streamable HTTP is `ENFORCED` (403 on invalid Origin) per §9.1.
+- Child environment is scrubbed: no vault secrets, no provider keys (§11.1.7) — `ENFORCED` by
+  constructing env from an allowlist.
+
+**Acceptance criteria**
+
+| ID | Criterion |
+|---|---|
+| AC-mcphost-01 | A stdio server is never contacted over HTTP, and vice versa (transport-separation test). |
+| AC-mcphost-02 | A Streamable HTTP request with missing/invalid `MCP-Protocol-Version` is rejected per the negotiated revision. |
+| AC-mcphost-03 | An invalid Origin receives 403 and the connection is closed. |
+| AC-mcphost-04 | A response exceeding max message size (default 1 MiB) is rejected with `KF_ERR_MCP_OVERSIZE`, not truncated. |
+| AC-mcphost-05 | Cancellation stops server work and frees the concurrency slot within 250ms. |
+
+**Out of scope:** tool implementation (servers own it), authorization server implementation.
+
+---
+
+### 7.6 `plugin-sandbox` (L2)
+
+**Purpose.** Supervise plugin processes and, where the platform permits, contain them. Explicitly
+distinguishes **supervision** from **OS-enforced isolation**.
+
+**Status:** `PLANNED`.
+
+**Responsibilities**
+- Detect available controls at startup and produce a **capability report** (namespaces, seccomp,
+  cgroup v2, rlimits, `openat2`).
+- Provide `ISO_NONE`, `ISO_PROCESS`, `ISO_NAMESPACE` execution.
+- Apply rlimits, scrubbed env, fixed cwd, stdout/stderr capture, restart policy.
+- Refuse a plugin whose `required_isolation` exceeds available capability (**fail closed**).
+
+**Interfaces**
+
+| Name | Direction | Input | Output | Errors |
+|---|---|---|---|---|
+| `probeCapabilities` | in | — | capability report | — |
+| `spawn` | in | manifest, isolation level, caps | process handle | `KF_ERR_ISOLATION_UNAVAILABLE` |
+| `kill` | in | handle, signal | ack | `KF_ERR_SANDBOX_KILL` |
+| `stats` | in | handle | rss, cpu, uptime | `KF_ERR_SANDBOX_UNKNOWN` |
+
+**Dependencies:** `contracts`, `observability`.
+
+**Security boundary** — see §9.2/§9.3 for the full matrix.
+- `ISO_PROCESS` rlimits: `ENFORCED` where the OS honours `setrlimit` (Termux limits may be capped
+  by Android).
+- `ISO_NAMESPACE`: `ENFORCED` only when namespaces/seccomp/cgroups are actually available;
+  otherwise `UNAVAILABLE` and spawn is refused for plugins requiring it.
+- `--max-old-space-size` is **not** a sandbox control: it caps V8 old-space only, not RSS, not
+  native buffers, not child processes. Stated to prevent a false claim.
+
+**Acceptance criteria**
+
+| ID | Criterion |
+|---|---|
+| AC-sandbox-01 | A plugin requiring `ISO_NAMESPACE` on a host lacking it is refused with `KF_ERR_ISOLATION_UNAVAILABLE` (no silent downgrade). |
+| AC-sandbox-02 | Under `ISO_PROCESS`, the child environment contains only allowlisted variables (asserted by dumping env from a probe child). |
+| AC-sandbox-03 | An rlimit breach (e.g., `RLIMIT_NOFILE`) terminates or fails the child deterministically, not the daemon. |
+| AC-sandbox-04 | The capability report accurately reflects the host: for every claimed control, a negative test proves it is active. |
+
+**Out of scope:** VM isolation, container orchestration, and Windows Job Objects (deferred; see R-13).
+
+
+---
+
+### 7.7 `bridge-protocol` (L2)
+
+**Purpose.** Wire protocol and state machine for the Android companion: pairing, device identity
+verification, signed commands, offline queue semantics, ordering/replay, and idempotency.
+
+**Status:** `PLANNED`.
+
+**Responsibilities**
+- Pairing handshake with SAS confirmation (§10.1).
+- Verify Ed25519 `CommandIntent` signatures and RFC 9266 `SessionProof` bindings (§10.3, §10.4.3).
+- Enforce `expires_at` and clock-skew tolerance separately (§10.2).
+- Maintain per-device sequence watermark and idempotency ledger atomically (§10.3).
+- Reject sequence regression and gaps beyond the reorder window.
+
+**Interfaces**
+
+| Name | Direction | Input | Output | Errors |
+|---|---|---|---|---|
+| `beginPairing` | in | device public key, capabilities | pairing session + SAS | `KF_ERR_PAIR_*` |
+| `completePairing` | in | session, SAS confirm | `DeviceRecord` | `KF_ERR_PAIR_REJECTED` |
+| `acceptCommand` | in | `CommandIntent` + `SessionProof` | acceptance + result | `KF_ERR_CMD_*`, `KF_ERR_SEQ_*`, `KF_ERR_SESSION_PROOF` |
+| `resync` | in | device id, watermark | replay window | `KF_ERR_SEQ_REGRESSION` |
+| `revokeDevice` | in | device id | ack | `KF_ERR_DEVICE_UNKNOWN` |
+
+**Dependencies:** `contracts`, `observability`. Signature verification uses `node:crypto` directly;
+vault access is via injected capability, not an import.
+
+**Security boundary**
+- Signature check is `ENFORCED` at the daemon edge; unauthenticated frames are dropped before parsing.
+- Replay protection is `ENFORCED` by sequence + idempotency persisted in the DB worker transaction.
+- Channel binding ties a signed command to the specific TLS session (§10.4.3) — `ENFORCED` when mTLS
+  is available; `UNAVAILABLE` fallback refuses LAN (fail closed).
+
+**Acceptance criteria**
+
+| ID | Criterion |
+|---|---|
+| AC-bridge-01 | A replayed command (same `idempotency_key`) never produces a second effect; 10k replays yield one effect. |
+| AC-bridge-02 | A command with `expires_at` in the past is rejected regardless of skew tolerance. |
+| AC-bridge-03 | A sequence gap beyond the window is rejected and does not advance the watermark. |
+| AC-bridge-04 | Sequence + idempotency + effect commit atomically; crash injection at any point leaves a consistent state. |
+
+**Out of scope:** UI, push notifications, media capture (Android app owns these).
+
+---
+
+### 7.8 `secret-vault` (L2)
+
+**Purpose.** Encrypted-at-rest secret storage with a master key that is never stored beside the
+vault, key separation by purpose, rotation, recovery, and explicit key-loss behaviour.
+
+**Status:** `PLANNED`.
+
+**Responsibilities**
+- Provision a 256-bit master key (MK) via interactive passphrase or operator-supplied secret.
+- Derive purpose subkeys with HKDF-SHA256 (meta, data, backup, audit).
+- Encrypt items with AES-256-GCM (96-bit nonce, 128-bit tag, AAD = item metadata).
+- Support passphrase rotation (re-wrap MK) and data-key rotation (re-encrypt).
+- Provide recovery via a one-time recovery code; declare key-loss outcome.
+
+**Interfaces**
+
+| Name | Direction | Input | Output | Errors |
+|---|---|---|---|---|
+| `init` | in | passphrase source | vault header + recovery code | `KF_ERR_VAULT_INIT` |
+| `unlock` | in | passphrase or recovery code | session handle | `KF_ERR_VAULT_LOCKED` |
+| `put` / `get` / `delete` | in | item id, plaintext | — / plaintext | `KF_ERR_VAULT_*` |
+| `rotate` | in | new passphrase | re-wrapped header | `KF_ERR_VAULT_ROTATE` |
+| `lock` | in | — | ack | — |
+
+**Dependencies:** `contracts`, `observability`.
+
+**Security boundary** — see §11.1. Enforcement is `ENFORCED` at the API boundary; memory
+zeroization is `BEST_EFFORT` and explicitly not guaranteed.
+
+**Acceptance criteria**
+
+| ID | Criterion |
+|---|---|
+| AC-vault-01 | Plaintext MK never appears on disk; a disk scan after init finds zero MK bytes. |
+| AC-vault-02 | Every ciphertext uses a unique nonce; a 1M-encryption run shows zero nonce reuse. |
+| AC-vault-03 | Tampering with ciphertext, nonce, or AAD fails authentication 100% of the time. |
+| AC-vault-04 | Subkeys differ per purpose (pairwise inequality); no key is reused across purposes. |
+| AC-vault-05 | Wrong passphrase and wrong recovery code both fail closed without revealing which was wrong. |
+
+**Out of scope:** hardware TPM integration, OS keychain integration (both deferred, D-10).
+
+---
+
+### 7.9 `observability` (L1)
+
+**Purpose.** Structured logging, redaction, metrics, and an append-only audit sink guaranteed free
+of secrets and `D3` content.
+
+**Status:** `PLANNED`.
+
+**Responsibilities**
+- Emit structured events with stable fields.
+- Apply a **redaction filter** before any sink (logs, audit, metrics labels).
+- Guarantee that vault plaintext, provider keys, and `D3` values never appear in output.
+- Provide audit rows for approvals, egress decisions, updates, and device commands.
+
+**Interfaces**
+
+| Name | Direction | Input | Output | Errors |
+|---|---|---|---|---|
+| `log` | in | level, event, fields | — | — |
+| `redact` | in | value/object | redacted copy | — |
+| `audit` | in | `AuditEvent` | persisted ref | `KF_ERR_AUDIT_WRITE` |
+| `metric` | in | name, value, labels | — | — |
+
+**Dependencies:** `contracts`.
+
+**Security boundary**
+- Redaction is `ENFORCED` at the single emission path; direct `console.*` use is banned by lint.
+- Audit rows are written via `memory-engine`; they store references and hashes, never secret values.
+
+**Acceptance criteria**
+
+| ID | Criterion |
+|---|---|
+| AC-obs-01 | A corpus of 10k synthetic secrets (keys, tokens, `D3` samples) produces zero matches in logs/audit/metrics. |
+| AC-obs-02 | Direct `console.*` calls fail CI outside `observability`. |
+| AC-obs-03 | Audit events are append-only; mutation attempts are rejected. |
+
+**Out of scope:** external telemetry export (never by default).
+
+---
+
+### 7.10 `update-manager` (L2)
+
+**Purpose.** Verify and apply signed updates with anti-rollback, atomic swap, and crash recovery.
+
+**Status:** `PLANNED`.
+
+**Responsibilities**
+- Verify Ed25519 manifest signature against a **pre-provisioned trust anchor** (never from the bundle).
+- Verify per-artifact SHA-256 and size.
+- Enforce monotonic `release_epoch` (anti-rollback).
+- Stage, atomically swap, health-check, and commit — or roll back.
+- Recover deterministically from an interrupted update via a journal.
+
+**Interfaces**
+
+| Name | Direction | Input | Output | Errors |
+|---|---|---|---|---|
+| `verifyManifest` | in | manifest, trust anchors | verdict | `KF_ERR_UPDATE_SIGNATURE` |
+| `stage` | in | verified bundle | staging descriptor | `KF_ERR_UPDATE_STAGE` |
+| `apply` | in | staging descriptor | new epoch | `KF_ERR_UPDATE_APPLY` |
+| `recover` | in | — | recovered state | `KF_ERR_UPDATE_RECOVER` |
+| `rollback` | in | target epoch (signed) | epoch | `KF_ERR_UPDATE_ROLLBACK` |
+
+**Dependencies:** `contracts`, `observability`. Trust anchors are supplied by the installer or
+compiled-in public key, not by this package's input bundle.
+
+**Security boundary** — see §12. Signature-before-digest ordering is `ENFORCED`; anti-rollback is
+`ENFORCED` by the persisted epoch; atomic swap is `ENFORCED` by rename/symlink semantics on the
+same filesystem.
+
+**Acceptance criteria**
+
+| ID | Criterion |
+|---|---|
+| AC-update-01 | A bundle that supplies its own trust anchor is rejected. |
+| AC-update-02 | A tampered artifact (1-byte change) fails digest verification before execution. |
+| AC-update-03 | A lower `release_epoch` is rejected unless accompanied by a signed rollback authorization. |
+| AC-update-04 | Power loss at every journal state recovers to a bootable, verified version (no partial `current`). |
+
+**Out of scope:** delta/patch updates, CDN distribution.
+
+---
+
+### 7.11 `CLI` (L5)
+
+**Purpose.** Thin command-line client that talks to the daemon over local IPC. No daemon internals,
+no direct database access.
+
+**Status:** `PLANNED`.
+
+**Responsibilities**
+- Provide commands: `init`, `status`, `chat`, `vault`, `consent`, `device`, `update`, `doctor`.
+- Discover the daemon socket, authenticate as same-UID, and stream results.
+- Render approval prompts and collect user decisions.
+- Never open the database or the network directly.
+
+**Interfaces**
+
+| Name | Direction | Input | Output | Errors |
+|---|---|---|---|---|
+| `main` | in | argv | exit code | `KF_ERR_CLI_*` |
+| `connectDaemon` | in | — | IPC client | `KF_ERR_IPC_UNAVAILABLE` |
+| `promptApproval` | in | `ApprovalRequest` | decision | `KF_ERR_APPROVAL_ABORTED` |
+
+**Dependencies:** `contracts`, `observability`.
+
+**Security boundary**
+- Same-UID IPC only; the CLI cannot bypass daemon policy because it holds no policy authority.
+- Approval prompts show the exact tool and canonical args hash; `ENFORCED` display binding.
+
+**Acceptance criteria**
+
+| ID | Criterion |
+|---|---|
+| AC-cli-01 | The CLI opens zero database handles and zero network sockets (handle accounting). |
+| AC-cli-02 | Approval prompts display the canonical args hash that the daemon will verify (byte-identical). |
+| AC-cli-03 | A daemon that is down yields a typed error, not a stack trace or hang. |
+
+**Out of scope:** TUI beyond basic prompts, plugin management UI.
+
+---
+
+### 7.12 `apps/android-bridge` (L5)
+
+**Purpose.** Thin Kotlin/Compose companion for device-side sensors, notifications, capture, and
+approval. All heavy compute, filesystem, Git, and media work stays on the PC daemon.
+
+**Status:** `PLANNED`.
+
+**Responsibilities**
+- Hold the device Ed25519 identity and the separate mTLS client key (§10.4).
+- Pair with the daemon via QR + SAS confirmation.
+- Queue signed commands while offline; replay on reconnect with sequence/idempotency semantics.
+- Present approvals and return signed decisions.
+- Use Android notifications for async completion.
+
+**Interfaces**
+
+| Name | Direction | Input | Output | Errors |
+|---|---|---|---|---|
+| `pair` | in | QR payload | `DeviceRecord` | `KF_ERR_PAIR_*` |
+| `enqueueCommand` | in | command draft | `CommandIntent` | `KF_ERR_CMD_*` |
+| `flushQueue` | in | — | acks | `KF_ERR_BRIDGE_OFFLINE` |
+| `decideApproval` | in | approval id, decision | signed decision | `KF_ERR_APPROVAL_*` |
+
+**Dependencies:** `contracts` (wire schema only). No TypeScript runtime dependency.
+
+**Security boundary** — see §10.4. Keys are generated on-device; private keys never leave the
+device; hardware backing is used when present but never assumed.
+
+**Acceptance criteria**
+
+| ID | Criterion |
+|---|---|
+| AC-android-01 | The app never performs inference, Git, media transcoding, or filesystem access on the PC's behalf. |
+| AC-android-02 | A queued command that expires offline is rejected on reconnect and requires fresh approval. |
+| AC-android-03 | The app refuses LAN transport when mTLS cannot be established (fail closed), falling back to localhost/ADB only. |
+| AC-android-04 | The compatibility matrix (§10.4.4) passes on every declared API level before release. |
+
+**Out of scope:** on-device model execution, background sync daemons beyond the queue.
+
+---
+
+### 7.13 Bundled MCP servers (`mcp-servers/*`, L2)
+
+**Purpose.** Bundled-by-design, local, stdio-only MCP servers. None exists yet; all four are planned.
+
+**Status:** `PLANNED` (all four).
+
+| Server | Tools (planned) | Key security control |
+|---|---|---|
+| `fs` | read, write, list, stat, move, delete | Path-jail + TOCTOU/symlink defences (§9.4); `cap.fs.*` grants |
+| `git` | status, diff, log, commit, branch, checkout | Repo-jail to a declared root; no credential prompts; no network unless `cap.net.connect` |
+| `sqlite-eval` | query, schema, explain | Read-only by default; **cannot open the daemon DB**; path-jailed to declared files |
+| `media-srt` | probe, extract-audio, transcode, srt read/write | `ffmpeg` is an optional **external OS executable** (not a TypeScript, Rust, or Python runtime dependency); not bundled; absent → fail closed; no network |
+
+**`ffmpeg` is not a runtime dependency.** It is an optional **external OS executable** invoked as a
+child process. No package-manager step installs it, it is not vendored, and it is not a TypeScript,
+Rust, or Python runtime dependency. If it is absent or lacks a required codec, dependent tools
+return a typed failure (`UNAVAILABLE` for the capability, `KF_ERR_TOOL_FAILED` for execution)
+instead of degrading silently. Windows/macOS availability and IPC peer-credential behaviour remain
+tracked under R-13.
+
+**Interfaces:** standard MCP tool calls over stdio (`tools/list`, `tools/call`) per §9.1; each
+server exposes typed argument schemas from `contracts`.
+
+**Dependencies:** `contracts`, `observability`. The `sqlite-eval` server may use `node:sqlite`
+**only** for its own user-specified database files, in its own worker thread, never for the daemon
+database.
+
+**Security boundary**
+- `fs`: path-jail is `ENFORCED` for canonical path prefix checks; symlink escape prevention is
+  `BEST_EFFORT` without `openat2` and `ENFORCED` with it (§9.4).
+- `git`: `ENFORCED` repo-jail; `BEST_EFFORT` against a malicious hook (hooks run inside the repo).
+- `sqlite-eval`: `ENFORCED` DB-ownership rule (opening the daemon DB path is refused).
+- `media-srt`: `BEST_EFFORT` on `ffmpeg` sandboxing; `UNAVAILABLE` where `ffmpeg` is absent (fail
+  closed for tools that require it).
+
+**Acceptance criteria**
+
+| ID | Criterion |
+|---|---|
+| AC-mcpsrv-01 | `fs` rejects 100% of `../` traversal and symlink-escape attempts in the corpus. |
+| AC-mcpsrv-02 | `sqlite-eval` refuses to open the daemon database path in 100% of attempts. |
+| AC-mcpsrv-03 | Every tool call without the required capability returns `KF_ERR_CAPABILITY_DENIED`. |
+| AC-mcpsrv-04 | Each server starts with a scrubbed environment (no secrets). |
+
+**Out of scope:** remote MCP servers (host supports them, but none are bundled).
+
+
+---
+
+## 8. Persistence: DB Worker, Transactions, Contention, Backup, Migration
+
+This section resolves **COR-01** (synchronous APIs must not touch the event loop) and **COR-05**
+(`busy_timeout` does not guarantee zero `SQLITE_BUSY`).
+
+### 8.1 Rationale and single-owner rule
+
+`node:sqlite` exposes only synchronous APIs (`DatabaseSync`, `StatementSync`). There is no
+asynchronous variant. Calling them on the daemon event loop would block every timer, socket, and
+IPC message for the duration of the statement. Therefore:
+
+- **Rule DB-1 (single owner).** Exactly one thread — the **DB worker** — opens and uses
+  `DatabaseSync` for a given database file. The daemon main thread MUST NOT import or call
+  `node:sqlite`.
+- **Rule DB-2 (single writer).** Exactly one DB worker may hold a writable connection to a given
+  database file. Other processes (e.g., the `sqlite-eval` server, external tools) open that file
+  **read-only** at most, and never the daemon database at all.
+- **Rule DB-3 (no async wrapping).** Synchronous calls MUST NOT be wrapped in a Promise that
+  pretends to be non-blocking. The only asynchronous surface is the message channel to the worker.
+- **Rule DB-4 (isolation of the driver).** All `node:sqlite` usage lives in
+  `memory-engine/src/driver`; a repository import-scan enforces this (AC-memory-01).
+
+### 8.2 Worker lifecycle and topology
+
+| Aspect | Specification |
+|---|---|
+| Unit | One `worker_threads` Worker per database file (daemon DB, plus an optional separate cache DB). |
+| Startup | Main thread spawns worker, sends `ctl:open{path, options}`; worker opens `DatabaseSync`, applies pragmas, runs `quick_check`, reads `schema_epoch`, replies `evt:ready{pragmas, schema_epoch, sqlite_version}`. |
+| Ready gate | No request is dispatched before `evt:ready`; the daemon asserts pragma values (AC-memory-02). |
+| Fatal handling | `error`/`exit` events mark the worker `DEAD`; pending requests fail with `KF_ERR_DB_WORKER_DEAD`; the supervisor restarts with backoff and replays only requests the caller explicitly retries. |
+| Restart budget | Max 3 restarts in 60s; beyond that the daemon enters `DEGRADED_DB` and refuses state-changing operations (fail closed). |
+| Threads | Worker runs with a bounded heap; it performs no network and no child-process work. |
+
+### 8.3 Request/response protocol
+
+All messages are structured-clone objects over a `MessagePort`. Large blobs are passed as
+transferable `ArrayBuffer`s to avoid copies.
+
+| Message | Direction | Fields | Notes |
+|---|---|---|---|
+| `ctl:open` | main → worker | `path`, `options` | Once per worker. |
+| `ctl:close` | main → worker | `deadline_ms` | Drains then closes. |
+| `ctl:drain` | main → worker | `deadline_ms` | Stop accepting, finish in-flight. |
+| `req:exec` | main → worker | `id`, `sql`, `params`, `deadline_ms` | Single statement. |
+| `req:tx` | main → worker | `id`, `ops[]`, `mode`, `deadline_ms` | Unit of work (§8.4). |
+| `req:backup` | main → worker | `id`, `dest`, `method` | §8.9. |
+| `req:integrity` | main → worker | `id`, `level` | `quick` or `full`. |
+| `res:ok` | worker → main | `id`, `rows`/`changes`/`lastInsertRowid`, `elapsed_ms` | |
+| `res:err` | worker → main | `id`, `code`, `sqlite_code`, `message`, `retryable` | Message is sanitized; no bound parameters echoed. |
+| `evt:ready` | worker → main | `pragmas`, `schema_epoch`, `sqlite_version` | |
+| `evt:log` | worker → main | `level`, `event`, `fields` | Routed through `observability` redaction. |
+| `ack:cancel` | worker → main | `id` | Best-effort, see §8.6. |
+
+**Invariants of the protocol**
+- Every `req:*` has exactly one terminal `res:*` (or a typed failure when the worker dies).
+- `id` is a monotonically increasing integer scoped to the channel; responses may arrive in order
+  (the worker executes strictly serially), so ordering is guaranteed per worker.
+- No request carries secrets; secrets are resolved in the main thread and passed only as opaque
+  handles or as ciphertext, never as plaintext SQL parameters for `D3` material.
+
+### 8.4 Transaction ownership and units of work
+
+**Ownership rule.** Only the DB worker issues `BEGIN`, `COMMIT`, `ROLLBACK`, and `SAVEPOINT`.
+Callers never send transaction control statements. A caller submits a **unit of work** (UoW):
+
+| Field | Meaning |
+|---|---|
+| `ops[]` | Ordered list of statements/operations. |
+| `mode` | `read` or `write`. |
+| `isolation` | `immediate` for writes (default), `deferred` for reads. |
+| `deadline_ms` | End-to-end budget for the whole UoW. |
+| `expect` | Optional optimistic concurrency token (row version). |
+
+**Worker behaviour**
+1. Validate the UoW against a statement allowlist (no DDL, no `ATTACH`, no `PRAGMA` from callers).
+   Migrations are the **only** DDL path and are worker-internal, never caller-supplied.
+2. For `write`: `BEGIN IMMEDIATE` (acquires the write lock up front, avoiding upgrade deadlocks and
+   `SQLITE_BUSY_SNAPSHOT` on upgrade).
+3. Execute ops in order; on any error, `ROLLBACK` the whole UoW and return `res:err`.
+4. `COMMIT`; only then return `res:ok`.
+5. Savepoints are permitted **only inside** a UoW and only by the worker, never by callers.
+
+**Constraints**
+- Max ops per UoW: 1000 (configurable). Max serialized params per UoW: 4 MiB.
+- Nested transactions are forbidden. A caller cannot open a transaction and issue separate requests
+  inside it; that would break ownership and risk a leaked lock.
+- Long read transactions are capped (default 5s) to avoid pinning the WAL and blocking checkpoints.
+- An approval consumption, an idempotency decision, a device sequence advance, and the effect they
+  authorize MUST be in the **same** UoW so they commit or roll back together (§10.3).
+
+### 8.5 Contention: `busy_timeout` is necessary but not sufficient (COR-05)
+
+`busy_timeout=5000` asks SQLite to retry internally for up to 5 seconds when a lock is held. It does
+**not** guarantee that `SQLITE_BUSY`/`SQLITE_LOCKED` never surfaces: a busy handler can time out,
+WAL checkpoints and `BEGIN IMMEDIATE` can still conflict with another connection, and
+`SQLITE_BUSY_SNAPSHOT` is not resolved by waiting at all (the read snapshot is stale and the
+transaction must restart). The design therefore layers explicit retry on top.
+
+**Retry policy (applies inside the worker, per UoW)**
+
+| Parameter | Default |
+|---|---|
+| Max attempts | 5 |
+| Base delay | 25 ms |
+| Backoff factor | 2 (exponential) |
+| Max delay | 400 ms |
+| Jitter | ±20% |
+| Total retry budget | Bounded by the UoW `deadline_ms` |
+
+**Error classification**
+
+| SQLite condition | Class | Action |
+|---|---|---|
+| `SQLITE_BUSY`, `SQLITE_LOCKED` | Retryable | Retry the UoW from the start within budget. |
+| `SQLITE_BUSY_SNAPSHOT` | Retryable (restart) | Discard snapshot, restart the **whole** UoW; never continue mid-transaction. |
+| `SQLITE_IOERR` | Retryable (limited) | Retry up to 2 times, then terminal `KF_ERR_DB_IO`. |
+| `SQLITE_CONSTRAINT` | Terminal | `KF_ERR_DB_CONSTRAINT`; caller must resolve logically. |
+| `SQLITE_CORRUPT`, `SQLITE_NOTADB` | Fatal | `KF_ERR_DB_CORRUPT`; enter `DEGRADED_DB`; do not auto-repair. |
+| `SQLITE_FULL` | Terminal | `KF_ERR_DB_FULL`; surface to user. |
+| `SQLITE_READONLY` | Terminal | `KF_ERR_DB_READONLY`. |
+| Budget exhausted | Terminal | `KF_ERR_DB_BUSY` (retryable at the *caller* level, not silently looped). |
+
+**Transaction constraints that reduce contention**
+- Writers use `BEGIN IMMEDIATE`, never a deferred write (no lock upgrade).
+- Only one writer exists by rule DB-2, so intra-process contention is zero; residual contention is
+  from external read-only connections and checkpointing.
+- `wal_autocheckpoint` remains enabled; an explicit `wal_checkpoint(PASSIVE)` runs on idle, and
+  `TRUNCATE` on graceful shutdown. Checkpoint failures are logged, not fatal.
+- The `sqlite-eval` server is read-only and opens its own user files, never the daemon DB.
+
+**No-loss obligation.** The test matrix must prove that under concurrent external writers to a
+*separate* test database, and under crash injection, **no committed transaction is lost and no
+corruption is introduced** (§14.2, `T-INT-05`, `T-INT-06`).
+
+### 8.6 Cancellation and timeouts (honest limitations)
+
+A synchronous `StatementSync` call cannot be preempted from another thread, and `node:sqlite` does
+not document an interrupt API. Therefore cancellation is defined precisely:
+
+| Point | Behaviour |
+|---|---|
+| Before dequeue | If `deadline_ms` already elapsed, return `KF_ERR_DB_TIMEOUT` without executing. |
+| Between ops in a UoW | Check the deadline; if exceeded, `ROLLBACK` and return `KF_ERR_DB_TIMEOUT`. |
+| During a single long statement | **Cannot be interrupted in place.** The supervisor enforces a hard ceiling (default 15s); on breach it terminates the worker (`worker.terminate()`), which drops the connection. The in-flight transaction is rolled back by SQLite on next open; the caller receives `KF_ERR_DB_TIMEOUT`. |
+| After terminate | Supervisor restarts the worker, runs `quick_check`, and increments a crash counter. |
+
+**Consequences, stated plainly**
+- Worker termination is a blunt instrument: it aborts the entire connection, not one statement.
+  It is reserved for pathological queries and is counted/alerted.
+- Because writes are single-owner and transactional, termination cannot leave a half-applied UoW.
+- Callers MUST bound result sets (`LIMIT`) and avoid unbounded scans; the hard ceiling is a safety
+  net, not a query planner.
+
+### 8.7 Backpressure
+
+- In-flight requests per worker: **1** (serialized execution).
+- Pending queue depth: **256** (configurable).
+- A request beyond the queue depth is rejected immediately with `KF_ERR_DB_QUEUE_FULL`; it is never
+  silently dropped and never blocks the caller indefinitely.
+- The client applies a credit scheme: it may have at most `queue_depth` unacknowledged requests.
+- Priority classes: `interactive` (user-facing reads) may not be starved by `maintenance`
+  (backups, integrity, vacuum); maintenance runs only when the interactive queue is empty or on a
+  dedicated maintenance worker.
+
+### 8.8 Shutdown
+
+Ordered, bounded shutdown:
+1. Stop accepting new requests (`ctl:drain`); new requests fail with `KF_ERR_DB_CLOSING`.
+2. Await in-flight UoW completion up to `deadline_ms` (default 10s). Each UoW either commits or
+   rolls back atomically.
+3. If the deadline passes, terminate the worker; SQLite recovers on next open.
+4. On clean close: `PRAGMA wal_checkpoint(TRUNCATE)` (best effort), then `db.close()`.
+5. Emit `evt:closed`; the daemon proceeds with its own shutdown.
+
+The daemon MUST NOT exit while a UoW is mid-commit; it waits or terminates the worker, and either
+outcome leaves a consistent database.
+
+### 8.9 Backup and integrity
+
+**Prohibited:** copying `*.db`, `*.db-wal`, or `*.db-shm` with a file copy while the database is
+live. A raw copy of a live WAL database can be torn or miss WAL content.
+
+**Permitted methods (executed by the worker, which owns the connection):**
+
+| Method | Mechanism | Use |
+|---|---|---|
+| Online backup API | `sqlite.backup(sourceDb, destPath)` | Preferred for live backups; consistent snapshot. |
+| `VACUUM INTO 'path'` | SQL statement producing a compact copy | Compaction + backup; requires free space ≈ DB size. |
+
+**Procedure**
+1. Write to a temporary destination on the same filesystem.
+2. Run `PRAGMA integrity_check` on the **copy** in an ephemeral worker.
+3. Only if integrity passes, atomically rename the copy into the backup location and record a
+   backup manifest (timestamp, `schema_epoch`, byte size, SHA-256).
+4. If integrity fails, delete the copy and return `KF_ERR_DB_BACKUP`.
+
+**Scheduling:** backups run on the maintenance path, not while an interactive UoW is in flight.
+Both methods block the worker thread for their duration; this is acceptable because it is the DB
+thread, not the event loop, but it delays queries — hence scheduling and size limits.
+
+**Restore:** restore is an offline operation. Stop the daemon, replace the database with a verified
+backup, open, run `integrity_check`, then resume. Restoring an older `schema_epoch` requires the
+matching migration path (§8.10).
+
+### 8.10 Migrations and schema epoch
+
+- `schema_epoch` is a monotonically increasing integer stored in the database and mirrored in a
+  file outside the DB for bootstrapping.
+- Migrations are **forward-only**, ordered, and each runs inside a single worker-owned transaction
+  that also bumps `schema_epoch`. A failure rolls back the entire migration.
+- A pre-migration backup is taken automatically (§8.9) before any epoch-increasing migration.
+- **Downgrade rule:** running older code against a newer `schema_epoch` is refused with
+  `KF_ERR_DB_SCHEMA_TOO_NEW` unless the operator restores the pre-migration backup. Code rollback
+  across a schema change is only safe with that restore; §12.4 makes this explicit.
+- Migration compatibility is part of the update manifest (`schema_epoch_min`, `schema_epoch_max`).
+
+### 8.11 Durability and crash safety
+
+| Database | `synchronous` | Rationale |
+|---|---|---|
+| Daemon primary DB | `FULL` | Holds approvals, idempotency, device sequence, consent grants, update epoch — losing the last commit could break a security invariant. |
+| Optional cache DB | `NORMAL` | Rebuildable; a power loss may drop the last commits but cannot corrupt. Documented trade-off. |
+
+- `journal_mode=WAL` and `foreign_keys=ON` are mandatory on every connection.
+- Crash safety relies on SQLite's WAL recovery; the worker never manipulates WAL files directly.
+- The supervisor treats a worker crash as a recoverable fault only after `quick_check` passes;
+  otherwise it enters `DEGRADED_DB` and refuses writes.
+
+### 8.12 Acceptance criteria
+
+| ID | Criterion |
+|---|---|
+| AC-db-01 | The daemon event loop never blocks on SQLite: a 5s synthetic query on the worker does not delay a 50ms IPC ping (measured). |
+| AC-db-02 | Queue overflow returns `KF_ERR_DB_QUEUE_FULL` at exactly depth+1, 100% of runs. |
+| AC-db-03 | A UoW that fails at op *k* leaves zero partial effects (verified per op index). |
+| AC-db-04 | `SQLITE_BUSY` is retried per policy; after budget, `KF_ERR_DB_BUSY` is returned and no UoW is half-applied. |
+| AC-db-05 | Killing the process at 1000 randomized points during writes yields zero corruption (`integrity_check` passes) and zero lost committed UoW. |
+| AC-db-06 | Backup + integrity verification succeeds 100/100; a corrupted source yields `KF_ERR_DB_BACKUP`, never a published bad backup. |
+| AC-db-07 | Shutdown under load either commits or rolls back every UoW; no lock is left held after restart. |
+
+
+---
+
+## 9. MCP Transport, Plugin Isolation, and Bundled Servers
+
+This section resolves **COR-09** (supervision is not isolation) and **COR-10** (MCP accuracy).
+
+### 9.1 MCP transport policy, revisions, and session semantics (COR-10)
+
+**Verified baseline.** The published MCP specification revisions are `2024-11-05`, `2025-03-26`,
+`2025-06-18`, `2025-11-25`, and `2026-07-28` (latest). The statements below are taken from the
+official specification and changelog (§24), not inferred. Where a revision does not define a
+mechanism, this document does not describe one for it.
+
+**Revision history — transport and lifecycle**
+
+| Revision | Transports | Protocol lifecycle / session | Transport rules that matter here |
+|---|---|---|---|
+| `2024-11-05` | stdio; HTTP+SSE (deprecated) | `initialize` + `notifications/initialized` | HTTP+SSE streams; superseded by Streamable HTTP |
+| `2025-03-26` | stdio; Streamable HTTP (introduced) | `initialize`; optional protocol session via `Mcp-Session-Id` | Single POST endpoint; GET SSE stream; resumability via `Last-Event-ID` |
+| `2025-06-18` | stdio; Streamable HTTP | `initialize`; session as above | `MCP-Protocol-Version` required on requests after initialization; Origin must be validated |
+| `2025-11-25` | stdio; Streamable HTTP | `initialize`; session as above | Invalid `Origin` → HTTP 403 (clarified); polling SSE |
+| `2026-07-28` | stdio; Streamable HTTP (**stateless**) | **No `initialize` handshake; no protocol-level session; `Mcp-Session-Id` removed** | Every POST carries `MCP-Protocol-Version`, which must match `_meta`; `server/discover`; no GET stream; `subscriptions/listen`; MRTR |
+
+**Three distinct concepts — never conflated**
+
+| Concept | What it is | Where it exists |
+|---|---|---|
+| Protocol lifecycle/session (MCP) | The `initialize` handshake and, in older revisions, a server-assigned session identifier | Only in revisions ≤ `2025-11-25` |
+| Transport connection | A TLS connection and/or HTTP request/response, or a stdio pipe | Every revision |
+| Application connection record (KyawForge) | Our own record of a paired device and its live connection | KyawForge-specific; **never called an "MCP session"** |
+
+Consequences that MUST hold:
+- For `2026-07-28`, the daemon MUST NOT send `initialize`, MUST NOT send or expect `Mcp-Session-Id`,
+  and MUST NOT describe its application connection record as a protocol session.
+- For revisions ≤ `2025-11-25`, the daemon MAY use that revision's session mechanism exactly as
+  defined, and MUST terminate it as defined (for example `DELETE` where the revision defines it).
+- A transport connection ending does not imply a protocol session ending, and vice versa.
+
+**Revision-keyed header rules (verified)**
+
+| Requirement | `2025-06-18` | `2025-11-25` | `2026-07-28` |
+|---|---|---|---|
+| `MCP-Protocol-Version` | Required on requests after initialization | Same | Required on **every** POST |
+| Header/body consistency | Not required by that revision | Not required by that revision | Header value MUST equal `_meta["io.modelcontextprotocol/protocolVersion"]` |
+| Invalid `Origin` | Server MUST validate | HTTP 403 | HTTP 403 |
+| Local binding | `127.0.0.1` recommended | Same | Same |
+
+**Transport selection (INV-04)**
+
+| Server location | Transport | Allowed |
+|---|---|---|
+| Bundled / local process | stdio | Always |
+| LAN or remote | Streamable HTTP | Only with explicit config, policy allow, and a negotiated revision |
+| Legacy remote | HTTP+SSE (`2024-11-05`) | Only through an isolated `legacy-sse` adapter |
+
+Transport contracts MUST be separate code paths. A server configured for stdio is never reachable
+over HTTP and vice versa (AC-mcphost-01). Mixing HTTP+SSE with Streamable HTTP is forbidden.
+
+**Revision-keyed behaviour in KyawForge**
+
+| Revision | Startup | Liveness | Termination |
+|---|---|---|---|
+| `2026-07-28` | `server/discover` (servers MUST implement it), then `tools/list` | `server/discover` or a normal request; **`ping` was removed and MUST NOT be used** | Close the transport connection; there is no protocol session to delete |
+| `2025-06-18`, `2025-11-25` | `initialize` → `notifications/initialized` → `tools/list` | `ping` where the revision defines it | Session termination as defined (`DELETE` where defined) |
+| `2025-03-26` | `initialize` → `initialized` → `tools/list` | `ping` | Session termination as defined |
+| `2024-11-05` | Legacy adapter only | Legacy adapter only | Legacy adapter only |
+
+**Cancellation (revision-specific)**
+
+- stdio: the revision's cancellation notification (`notifications/cancelled`).
+- Streamable HTTP in `2026-07-28`: closing the SSE response stream **is** the cancellation signal;
+  no `notifications/cancelled` message is expected on that transport.
+- Revisions ≤ `2025-11-25`: as each revision defines.
+
+**Negotiation and fail-closed**
+- The host advertises only revisions it implements and has tested. `2026-07-28` and `2025-06-18`
+  are the baseline; `2025-11-25` and `2025-03-26` are targeted but `UNVERIFIED` until T-COMPAT-07
+  passes.
+- A server that selects an unsupported revision is rejected with `KF_ERR_MCP_VERSION_UNSUPPORTED`.
+- The host MUST NOT silently fall back to an older contract.
+- Applying session semantics to `2026-07-28`, or stateless semantics to an older revision, is
+  rejected with `KF_ERR_MCP_REVISION_SEMANTICS`.
+- No behaviour is claimed beyond the revisions and mechanisms cited in §24.
+
+### 9.2 Isolation model: supervision versus containment (COR-09)
+
+`plugin-sandbox` provides three levels. Only the third is an OS-enforced sandbox, and only where the
+OS supports it.
+
+| Level | What it actually does | What it does **not** do |
+|---|---|---|
+| `ISO_NONE` | Spawn, capture stdout/stderr, monitor, restart, kill. | No filesystem, network, memory, or CPU containment. **Not a sandbox.** |
+| `ISO_PROCESS` | Separate process; `setrlimit`; scrubbed env; fixed cwd; signal-based kill. | No filesystem namespace; the child sees the host filesystem subject to OS permissions. |
+| `ISO_NAMESPACE` | `ISO_PROCESS` + Linux namespaces (user/mount/pid/net), seccomp-BPF, cgroup v2 caps, bind-mount root. | Nothing beyond the kernel's guarantees; unavailable on Termux/Windows. |
+
+**Controls and their exact meaning**
+
+| Control | Effect | Limitation |
+|---|---|---|
+| `RLIMIT_AS` | Caps virtual address space | Does not cap file cache or kernel memory; some allocators over-reserve |
+| `RLIMIT_CPU` | Caps CPU seconds | Kills on soft/hard limit; coarse |
+| `RLIMIT_NOFILE` | Caps open descriptors | Does not prevent repeated open/close |
+| `RLIMIT_NPROC` | Caps processes/threads for the UID | Shared per-UID on some systems |
+| `RLIMIT_FSIZE` | Caps file size written | Does not cap total disk use across files |
+| `RLIMIT_CORE=0` | No core dumps (avoids secret spill) | — |
+| cgroup v2 `memory.max`/`cpu.max`/`pids.max` | Hard memory/CPU/PID caps | Requires cgroup delegation; unavailable on Termux |
+| namespaces | Filesystem/PID/network isolation | Requires privileges or unprivileged userns, often disabled |
+| seccomp-BPF | Syscall allowlist | Profile maintenance burden; arch-specific |
+| `--max-old-space-size` | Caps **V8 old-space heap only** | **Not** total RSS; excludes native buffers, code, mmap, child processes |
+
+The last row is called out because it is a common false claim: capping the V8 heap does not bound
+process RSS.
+
+### 9.3 Platform capability matrix and fail-closed behaviour
+
+| Capability | Linux | Termux | Android app | Windows/macOS |
+|---|---|---|---|---|
+| `ISO_NONE` | Yes | Yes | N/A | Yes |
+| `ISO_PROCESS` (rlimits) | `ENFORCED` | `BEST_EFFORT` (Android may cap/ignore) | N/A | `BEST_EFFORT` |
+| `ISO_NAMESPACE` | `ENFORCED` if kernel + tooling present, else `UNAVAILABLE` | `UNAVAILABLE` | `UNAVAILABLE` | `UNAVAILABLE` |
+| cgroup v2 caps | `ENFORCED` if delegated | `UNAVAILABLE` | `UNAVAILABLE` | `UNAVAILABLE` |
+| seccomp-BPF | `ENFORCED` if available | `UNAVAILABLE` (system filter, not ours) | `UNAVAILABLE` | `UNAVAILABLE` |
+| `openat2(RESOLVE_BENEATH)` | `ENFORCED` on kernel ≥ 5.6 | `BEST_EFFORT` | N/A | `BEST_EFFORT` |
+| Local IPC peer-credential check (`SO_PEERCRED`) | `ENFORCED` | `ENFORCED` | N/A | `TBD (R-13)` |
+
+**Fail-closed rule (binding).**
+1. A plugin manifest declares `required_isolation`.
+2. The host computes the capability report at startup.
+3. If `required_isolation` is not available, the host **refuses to spawn** with
+   `KF_ERR_ISOLATION_UNAVAILABLE`.
+4. Downgrade is permitted **only** if the user sets an explicit per-plugin `allow_degraded` flag;
+   the downgrade is logged as an audit event and surfaced in `doctor`.
+5. Termux is never described as a strong sandbox. Its maximum is `ISO_PROCESS` at `BEST_EFFORT`.
+
+### 9.4 Filesystem path-jail, TOCTOU, and symlink escape (INV-05)
+
+The `fs` server and any filesystem capability resolve every path through a single jail function.
+
+**Resolution algorithm**
+1. Reject non-absolute inputs and inputs containing NUL.
+2. Resolve the jail root to a canonical real path at startup.
+3. Lexically normalize the candidate path; reject any traversal that escapes the root.
+4. Resolve symlinks and re-check the canonical result is within the root (defeats symlink escape).
+5. Re-check after open where the platform allows (`fstat` on the descriptor) to defeat TOCTOU.
+
+**Enforcement levels**
+
+| Step | Without `openat2` | With `openat2(RESOLVE_BENEATH \| RESOLVE_NO_SYMLINKS)` |
+|---|---|---|
+| Lexical jail | `ENFORCED` | `ENFORCED` |
+| Symlink escape | `BEST_EFFORT` (canonicalize + re-check) | `ENFORCED` (kernel refuses escape) |
+| TOCTOU between check and use | `BEST_EFFORT` (open then `fstat`, compare) | `ENFORCED` (resolution and open are atomic) |
+
+**Honest statement.** Node's `fs` API does not expose `openat2`. Full TOCTOU prevention requires
+either a native helper (explicitly **not** in this baseline, D-14) or accepting the app-layer
+`BEST_EFFORT` mitigation. The specification does not claim `ENFORCED` TOCTOU protection without
+`openat2`.
+
+Additional controls: no following symlinks for delete/move; deny device files and FIFOs; cap file
+size on read; `RLIMIT_FSIZE` on write; and a deny-list for the KyawForge data dir and vault paths.
+
+### 9.5 JSON-RPC framing, limits, timeout, backpressure, cancellation
+
+**Framing (INV-07)**
+- stdio: newline-delimited JSON; a frame MUST NOT contain an embedded newline. Oversized frames are
+  rejected, never truncated.
+- Streamable HTTP: bounded request/response bodies with a hard maximum.
+
+| Limit | Default | Class |
+|---|---|---|
+| Max frame/body size | 1 MiB | Implementation-specific |
+| Max header size | 8 KiB | Implementation-specific |
+| Per-request timeout | 60 s | Implementation-specific |
+| Concurrent requests per server | 8 | Implementation-specific |
+| Per-server queue depth | 64 | Implementation-specific |
+| Idle transport timeout | 10 min | Implementation-specific |
+| Max tool result size | 4 MiB | Implementation-specific |
+
+**Backpressure.** When the per-server queue is full, new calls are rejected with
+`KF_ERR_MCP_BACKPRESSURE` rather than buffered without bound. Streaming results apply consumer
+backpressure.
+
+**Cancellation.** Revision-keyed (§9.1): stdio uses the revision's cancellation notification;
+`2026-07-28` Streamable HTTP uses stream closure as the cancellation signal. A cancelled request
+frees its concurrency slot; side effects already performed are not rolled back.
+
+**Sessions.** Protocol-level sessions exist only in revisions ≤ `2025-11-25`. For `2026-07-28`
+there is no protocol session, so the only timeouts are transport timeouts. The "idle transport
+timeout" above is a connection-level control and MUST NOT be described as a protocol session
+timeout.
+
+**Errors.** Protocol errors map to `KF_ERR_MCP_*`; transport errors to `KF_ERR_MCP_TRANSPORT`; a
+server crash to `KF_ERR_MCP_SERVER_EXIT`; a revision/semantics mismatch to
+`KF_ERR_MCP_REVISION_SEMANTICS`. Raw server text is logged (redacted) but not returned verbatim to
+the model.
+
+### 9.6 Server lifecycle
+
+Lifecycle is revision-keyed (§9.1).
+
+- **Start (≤ `2025-11-25`):** validate config → capability/isolation check → spawn/connect →
+  `initialize` → `notifications/initialized` → `tools/list` → `READY`.
+- **Start (`2026-07-28`):** validate config → capability/isolation check → spawn/connect →
+  `server/discover` → `tools/list` → `READY`. No `initialize`, no session identifier.
+- **Health:** for `2026-07-28`, use `server/discover` or a normal request; `ping` MUST NOT be used
+  because that revision removed it. For older revisions, `ping` where the revision defines it.
+- **Stop:** for revisions with sessions, terminate the session as defined (`DELETE` where defined),
+  then close the transport; for `2026-07-28`, close the transport only.
+- **Restart:** bounded (max 3 in 60s) with backoff; a crash loop disables the server and requires
+  user action.
+
+### 9.7 Acceptance criteria
+
+| ID | Criterion |
+|---|---|
+| AC-iso-01 | On a host without `ISO_NAMESPACE`, a namespace-requiring plugin is refused; the capability report matches reality (negative test per control). |
+| AC-iso-02 | `--max-old-space-size` is never used as the sole memory control; a test asserts RSS can exceed the V8 cap while the process remains alive. |
+| AC-iso-03 | Under `ISO_PROCESS`, a child cannot see secrets in its environment (probe child dumps env; zero secret matches). |
+| AC-mcp-01 | Version negotiation rejects an unsupported revision; no silent fallback. |
+| AC-mcp-02 | For `2026-07-28`, a POST missing `MCP-Protocol-Version`, or whose header disagrees with `_meta`, is rejected. |
+| AC-mcp-03 | For `2025-06-18`, the header is required on post-initialization requests. |
+| AC-mcp-04 | Invalid `Origin` → 403; loopback binding is verified. |
+| AC-mcp-05 | Oversized frames are rejected with a typed error; a 2 MiB frame never reaches the parser. |
+| AC-mcp-06 | A deprecated HTTP+SSE server is only reachable through the isolated adapter; the default path cannot connect to it. |
+| AC-fs-01 | Traversal and symlink-escape corpora are 100% rejected. |
+| AC-fs-02 | With `openat2` available, a race-injection test proves no escape; without it, the limitation is reported by `doctor`, not hidden. |
+| AC-mcp-07 | Revision-keyed semantics: using session/`initialize` behaviour against `2026-07-28` is rejected with `KF_ERR_MCP_REVISION_SEMANTICS`. |
+| AC-mcp-08 | A `2025-11-25` server negotiates its revision and uses `initialize` plus the revision's session mechanism exactly as defined. |
+
+
+---
+
+## 10. Bridge Protocol: Pairing, Offline Queue, Ordering/Replay, Android Cryptography
+
+This section resolves **COR-02** (clock skew vs expiry), **COR-03** (ordering/replay), and
+**COR-04** (Android crypto separation).
+
+### 10.1 Pairing
+
+1. The daemon displays a QR payload containing: `daemon_id`, daemon Ed25519 public key, daemon TLS
+   certificate SPKI pin, LAN endpoint (or "USB only"), a single-use pairing nonce, and expiry
+   (default 5 minutes).
+2. The device generates its Ed25519 identity keypair locally and sends its public key plus a
+   capability list.
+3. Both sides derive a **short authentication string (SAS)** from the two public keys and the
+   pairing nonce; the user compares the SAS on both screens and confirms. This defeats
+   man-in-the-middle pairing.
+4. The daemon records a `DeviceRecord { device_id, pubkey, cert_fingerprint, caps, paired_at,
+   revoked_at }`.
+5. The daemon issues a **client certificate** for the device (see §10.4.2) with a short lifetime.
+6. The pairing nonce is consumed; replay of the QR is refused.
+
+Pairing is refused if the SAS is not confirmed, the nonce is expired/used, or the device requests
+capabilities the daemon policy forbids.
+
+### 10.2 Command intent, clock skew, and expiry (COR-02)
+
+The protocol separates **durable intent** from **per-connection proof**. A queued command carries
+only the intent; the proof is created after reconnect on a fresh session (§10.3, §10.4.3).
+
+**CommandIntent (durable, signed, queued)**
+
+| Field | Type | Purpose |
+|---|---|---|
+| `intent_version` | int | Wire compatibility. |
+| `command_id` | UUID | Unique per intent. |
+| `device_id` | string | Registered device. |
+| `daemon_id` | string | Target daemon; prevents cross-daemon replay. |
+| `command_class` | enum | `read` / `mutate` / `destructive`. |
+| `tool_id` | string | Tool to invoke. |
+| `args_canonical` | bytes | Canonical tool arguments (or `args_hash`). |
+| `payload_sha256` | 32 bytes | Hash of the exact payload. |
+| `approval_ref` | UUID | Approval bound to `intent_hash`. |
+| `client_seq` | uint64 | Strictly increasing per device. |
+| `idempotency_key` | 128-bit | Duplicate suppression. |
+| `issued_at` | epoch ms | When the device created the intent. |
+| `expires_at` | epoch ms | End of the **user authorization** validity. |
+| `nonce` | 128-bit | Freshness. |
+| `signature` | 64 bytes | Ed25519 over the canonical intent (domain-separated). |
+
+**Signature coverage (binding).** The device signature MUST cover `intent_version`, `command_id`,
+`device_id`, `daemon_id`, `command_class`, `tool_id`, `args_canonical`/`args_hash`,
+`payload_sha256`, `approval_ref`, `client_seq`, `idempotency_key`, `issued_at`, `expires_at`, and
+`nonce`. Omitting any of these from the signed bytes is a defect.
+
+**SessionProof (ephemeral, never queued, never persisted)**
+
+| Field | Type | Purpose |
+|---|---|---|
+| `command_id` | UUID | Intent being bound. |
+| `intent_hash` | 32 bytes | Hash of the exact signed intent. |
+| `cb_type` | string | `tls-exporter`. |
+| `exporter` | 32 bytes | RFC 9266 exporter for the **live** session. |
+| `daemon_nonce` | 32 bytes | Fresh challenge from this connection. |
+| `daemon_id`, `device_id` | string | Bind to both endpoints. |
+| `proof_issued_at` | epoch ms | Proof freshness. |
+| `signature` | 64 bytes | Ed25519 over the domain-separated proof bytes. |
+
+**Two independent concepts — never conflated**
+
+| Concept | Field | Rule |
+|---|---|---|
+| **Clock-skew tolerance** | `issued_at` | Accepted if `abs(daemon_now − issued_at) ≤ Δ` (default **120 s**). Outside Δ → `KF_ERR_CLOCK_SKEW`. Validates timestamps only; never extends authorization. |
+| **Command expiry** | `expires_at` | Set at **approval time**. If `daemon_now > expires_at` → `KF_ERR_CMD_EXPIRED`. Rejected regardless of skew. |
+
+**Offline queue semantics**
+- The queue stores `CommandIntent` only. It MUST NOT store a TLS exporter, a session identifier, or
+  a `SessionProof`, because none of those survives a reconnect.
+- A queued intent remains valid until `expires_at`; time spent offline does not invalidate it.
+- The daemon never extends `expires_at`.
+- An expired queued intent is rejected on reconnect and requires a **fresh user approval, a new
+  `CommandIntent`, a new signature, and a new `idempotency_key`**.
+- Default expiry classes: `read` 24 h, `mutate` 15 min, `destructive` 5 min (policy-configurable).
+- Device clock changes are handled by the skew check; a clock beyond Δ yields `KF_ERR_CLOCK_SKEW`
+  and a prompt to fix time.
+
+### 10.3 Ordering, replay, idempotency, and session-bound verification (COR-03)
+
+**Sequence model.** `client_seq` starts at 1 and increments by 1 per accepted command, persisted
+**before** transmission. The daemon persists `expected_seq` (high-water + 1) per device.
+
+**Acceptance rules**
+
+| Condition | Behaviour |
+|---|---|
+| `seq == expected_seq` | Apply, advance the watermark, continue draining the buffer. |
+| `expected_seq < seq ≤ expected_seq + W` | Buffer (reorder window `W`, default **64**). |
+| `seq > expected_seq + W` | Reject `KF_ERR_SEQ_GAP`; do **not** advance; request resync. |
+| `seq < expected_seq` | Duplicate: consult the idempotency ledger. |
+| Duplicate, same `idempotency_key` + same `payload_sha256` | Return stored result; no second effect. |
+| Duplicate, same key + different hash | Reject `KF_ERR_IDEMPOTENCY_CONFLICT`. |
+| Duplicate, different key, seq already applied | Reject `KF_ERR_SEQ_DUPLICATE`. |
+
+**Reconnect and rebinding**
+
+On every connection the device and daemon MUST perform a fresh binding:
+
+1. Complete a TLS 1.3 handshake (§10.4.2).
+2. The daemon sends a fresh `daemon_nonce` for this connection (TTL **60 s**).
+3. Both sides compute the RFC 9266 exporter (§10.4.3).
+4. The device builds `SessionProof` over the domain-separated bytes
+   `"kyawforge-session-proof-v1" || intent_hash || exporter || daemon_nonce || command_id || daemon_id || device_id || proof_issued_at`
+   and signs it with the device Ed25519 identity key.
+5. The device sends `CommandIntent` + `SessionProof`.
+6. The daemon verifies, in order: intent signature → `intent_hash` recomputation → exporter
+   equality (constant time) → `daemon_nonce` freshness and single use → `proof_issued_at` skew →
+   `expires_at` → `client_seq` rules → idempotency ledger → approval state.
+7. The daemon commits one UoW containing the sequence advance, idempotency record, approval
+   consumption, effect, and audit event.
+
+**Failure semantics**
+
+| Failure | Error | Effect |
+|---|---|---|
+| Intent bytes differ from `intent_hash` | `KF_ERR_INTENT_TAMPERED` | Reject; no state change. |
+| Proof signature invalid | `KF_ERR_SESSION_PROOF` | Reject. |
+| Exporter mismatch (replay into another session) | `KF_ERR_SESSION_PROOF` | Reject. |
+| Nonce reused or expired | `KF_ERR_SESSION_PROOF` | Reject; a new challenge is required. |
+| Intent expired | `KF_ERR_CMD_EXPIRED` | Reject; new approval + new intent required. |
+| Approval already consumed | `KF_ERR_APPROVAL_CONSUMED` | Reject. |
+
+**Properties that follow**
+- A queued intent cannot gain authority by reconnecting: the proof only binds it to a session, and
+  it cannot change fields because the signature covers them and `intent_hash` is recomputed.
+- A captured proof cannot be replayed into a different TLS session: the exporter differs.
+- Proofs are never persisted, so a stale exporter can never be "reused" after reconnect.
+- Duplicate delivery is safe: sequence + idempotency + effect commit atomically.
+
+**Out-of-order approvals.** An approval is matched by `approval_id` **and** `canonical_args_hash`.
+A command referencing an approval that has not yet arrived is held `PENDING` for at most **60 s**
+or until `expires_at`, whichever is first. Consumption is atomic with the effect.
+
+**Sequence regression.** `seq` below the persisted high-water for a new command yields
+`KF_ERR_SEQ_REGRESSION`; the watermark is never rewound. Recovery requires resync or re-pair.
+
+**Idempotency retention.** 30 days, keyed by `idempotency_key`, storing `payload_sha256` and the
+serialized result.
+
+### 10.4 Android cryptography (COR-04)
+
+Two mechanisms with **separate keys** and **separate purposes**. Conflating them is the defect this
+correction removes.
+
+#### 10.4.1 Device identity — Ed25519 challenge-response
+
+- The device generates an Ed25519 keypair on first run.
+- Used for: pairing proof, command signatures (§10.2), and challenge-response liveness.
+- Challenge-response: daemon sends a random 32-byte nonce plus `daemon_id` and an expiry; the device
+  signs a **domain-separated** message (`"kyawforge-device-auth-v1" || nonce || daemon_id ||
+  expires_at`). The daemon verifies and rejects on nonce reuse or expiry.
+- **Hardware backing is not assumed.** Ed25519 support in the platform provider and in Android
+  Keystore is API-level and vendor dependent. The design uses a hardware-backed Ed25519 key **only
+  when the device reports support**, and otherwise a software-generated key whose private bytes are
+  stored encrypted in app-private storage, wrapped by an AES-GCM key held in Android Keystore. The
+  chosen backing is recorded in the `DeviceRecord` (`key_backing: hardware | software`).
+
+#### 10.4.2 Transport — TLS 1.3 client certificate authentication
+
+- The LAN bridge uses **TLS 1.3** with **mutual authentication** (client certificate).
+- The client certificate key is **separate** from the Ed25519 identity key. Default: **ECDSA P-256**,
+  because client-certificate support for Ed25519 depends on the platform TLS provider and is not
+  universal. Ed25519 client certificates are used only where the compatibility matrix proves support.
+- The daemon runs a private CA; it issues short-lived client certificates (default **30 days**) to
+  paired devices.
+- The server presents a certificate whose **SPKI hash is pinned** at pairing (§10.4.5).
+
+**Why separate:** app-layer signatures authenticate *messages*; TLS client certificates
+authenticate the *channel*. A compromise of one must not imply the other, and the platform support
+matrices differ.
+
+#### 10.4.3 Channel binding — RFC 9266 `tls-exporter`, fail-closed
+
+**Standard.** This design uses the `tls-exporter` channel binding type from **RFC 9266**, which
+updates RFC 5929 and is defined for TLS 1.3. The exporter inputs are fixed by the RFC:
+
+| Input | Value |
+|---|---|
+| Exporter label | `EXPORTER-Channel-Binding` (ASCII, no NUL) |
+| Context | zero-length |
+| Length | 32 bytes |
+
+RFC 9266 defines the value only when the handshake yields unique master secrets: always true for
+TLS 1.3, and true for TLS < 1.3 only with the extended master secret extension (RFC 7627). When TLS
+renegotiation is enabled, the RFC states the type is not defined and implementations MUST NOT
+support it.
+
+**Computation and verification**
+- The KyawForge bridge requires **TLS 1.3** (§10.4.2). TLS 1.2 with the extended master secret is
+  mentioned only because RFC 9266 defines the exporter for that case; it is **not** accepted for the
+  bridge. A connection that cannot produce the exporter is not channel-bound.
+- Node.js: `tls.TLSSocket.prototype.exportKeyingMaterial(length, label, context)` is documented as
+  delegating to OpenSSL's `SSL_export_keying_material`. Call it as
+  `socket.exportKeyingMaterial(32, "EXPORTER-Channel-Binding", Buffer.alloc(0))`.
+- The daemon recomputes the exporter on its side of the same session and compares in constant time.
+- The exporter is used **only** inside `SessionProof` (§10.3). It is never persisted, never queued,
+  and never logged.
+- RFC 9266 registers the channel binding as **not secret** ("Channel-binding is secret: no"), but
+  KyawForge still treats the exporter as sensitive: it is never logged and never persisted.
+
+**Evidence status (important).** The Node API and TLS 1.3 behaviour were probed locally during this
+revision: on Node 24.22.3 (probe host; the pinned baseline is 24.24.0) with OpenSSL 3.5.10, a TLS 1.3
+handshake produced a 32-byte exporter that
+matched on both endpoints and differed across two connections. That is a **local API probe**, not a
+product test, not a CI run, and not external verification. It does not establish Android support.
+
+**`tls-server-end-point` is not a session binding.** RFC 5929 `tls-server-end-point` binds to a
+certificate, not to a session, so it does not prevent replay into a different session that uses the
+same certificate. It MUST NOT be accepted as channel binding and MUST NOT authorize `mutate` or
+`destructive`. Certificate pinning (§10.4.5) remains a separate control.
+
+**Fail-closed policy (binding).**
+
+| Command class | `tls-exporter` present | No genuine session binding |
+|---|---|---|
+| `destructive` | Allow | **Always reject** (`KF_ERR_CB_UNAVAILABLE`) |
+| `mutate` | Allow | **Always reject** (`KF_ERR_CB_UNAVAILABLE`) |
+| `read` | Allow | Reject unless the explicit, audited policy `allow_tls_only_reads=true` is set (default `false`) |
+
+- There is **no certificate-only or TLS-only downgrade** for `mutate` or `destructive`.
+- `allow_tls_only_reads` is opt-in, logged on every use, surfaced by `doctor`, and can never be
+  applied to `mutate`/`destructive`.
+- If the exporter is unavailable (TLS 1.2 without EMS, renegotiation, or a platform that cannot
+  produce it), `mutate`/`destructive` fail closed with `KF_ERR_CB_UNAVAILABLE`.
+- Android: the standard SDK may not expose an RFC 9266 exporter. The device MUST probe at runtime;
+  if unavailable, it uses the fail-closed path above. Exporter support is never assumed.
+
+**Reconnect binding flow**
+
+```mermaid
+sequenceDiagram
+  participant D as Android device
+  participant S as Daemon
+  D->>S: TLS 1.3 handshake (mTLS, pinned server cert)
+  S->>D: daemon_nonce (fresh per connection, TTL 60 s)
+  Note over D,S: both compute TLS-Exporter("EXPORTER-Channel-Binding", "", 32)
+  D->>S: CommandIntent (durable, Ed25519) + SessionProof (ephemeral)
+  S->>S: verify sig, intent_hash, exporter, nonce, expiry, seq, idempotency, approval
+  S-->>D: ack watermark or typed error
+```
+
+#### 10.4.4 API-level and device compatibility tests
+
+The following matrix is **UNVERIFIED until tested** and is a release gate:
+
+| Dimension | Values to test |
+|---|---|
+| API level | `minSdk` **26 (tentative)** through `targetSdk` **TBD pending device/toolchain validation** (see §23 #8) |
+| Key backing | hardware-backed (TEE/StrongBox) and software |
+| TLS 1.3 client auth | supported and unsupported |
+| Ed25519 client cert | supported and unsupported (expect fallback to P-256) |
+| Pinning | first-connect pin, rotation overlap, revocation |
+| Offline replay | long offline, expiry during offline, clock jump |
+
+Each cell must record: identity sign/verify, TLS handshake, pinning outcome, fallback taken, and
+result. A cell that cannot pass forces the corresponding fallback path (below), not a silent
+downgrade.
+
+#### 10.4.5 Key rotation, pinning, revocation
+
+- **Identity rotation:** device generates a new Ed25519 keypair, signs the new public key with the
+  old key, and the daemon records a rotation event. Old key is retired after a grace period.
+- **Certificate rotation:** the private CA issues a new client cert before expiry; the daemon
+  accepts both during an overlap window, then the old cert is refused.
+- **Pinning:** the daemon's SPKI pin set contains a current pin and a **backup pin** for the next
+  rotation, enabling overlap without a trust-on-first-use gap.
+- **Revocation:** a device is revoked by adding it to the daemon device registry denylist and
+  refusing its certificate; short certificate lifetimes bound the window. The design does **not**
+  rely on OCSP/CRL for a private CA; revocation is enforced at the daemon and by certificate
+  expiry.
+
+#### 10.4.6 Safe fallback (fail closed)
+
+| Situation | Behaviour |
+|---|---|
+| TLS 1.3 mTLS unavailable | **Refuse LAN**; loopback/USB only. |
+| `tls-exporter` unavailable | `mutate`/`destructive` rejected (`KF_ERR_CB_UNAVAILABLE`); `read` only with audited `allow_tls_only_reads`; otherwise refuse. |
+| Ed25519 client cert unsupported | Use ECDSA P-256 client cert (separate key); identity remains Ed25519. |
+| Certificate pinning cannot be established | Refuse connection (no trust-on-first-use over LAN). |
+| No hardware key store | Software key with Keystore-wrapped AES key; recorded as `software`. |
+| All LAN paths fail | USB/ADB reverse-forward to **loopback only**, still signed. |
+
+The daemon binds the bridge listener to loopback by default; LAN exposure requires explicit
+configuration and a valid paired device. Certificate-only binding is never a substitute for a
+session binding.
+
+### 10.5 Acceptance criteria
+
+| ID | Criterion |
+|---|---|
+| AC-bridge-05 | Clock skew beyond Δ yields `KF_ERR_CLOCK_SKEW`; a valid `issued_at` never overrides an expired `expires_at`. |
+| AC-bridge-06 | A command queued offline for 10× the skew tolerance but before `expires_at` is accepted; the same command after `expires_at` is rejected and requires re-approval. |
+| AC-bridge-07 | Out-of-order delivery within `W` is reordered and applied in sequence order. |
+| AC-bridge-08 | A gap beyond `W` is rejected without advancing the watermark; a resync restores order. |
+| AC-bridge-09 | Duplicate `idempotency_key` with identical payload returns the cached result exactly once; with different payload returns conflict. |
+| AC-bridge-10 | Sequence regression is detected and never rewinds the watermark. |
+| AC-bridge-11 | Identity key and TLS client key are distinct; rotating one does not require rotating the other. |
+| AC-bridge-12 | On a device without Ed25519 client-cert support, P-256 client cert is used and the identity mechanism is unchanged. |
+| AC-bridge-13 | With mTLS unavailable, the app refuses LAN and uses loopback/USB only. |
+| AC-bridge-14 | Every cell of §10.4.4 is executed and recorded before Android release. |
+| AC-bridge-15 | The offline queue stores only `CommandIntent`; no exporter, session identifier, or `SessionProof` is persisted (storage inspection test). |
+| AC-bridge-16 | After reconnect, a fresh TLS 1.3 session yields a new exporter and a new `SessionProof`; the queued intent is accepted. |
+| AC-bridge-17 | A `SessionProof` captured from session A is rejected when replayed into session B (`KF_ERR_SESSION_PROOF`). |
+| AC-bridge-18 | A queued intent altered in storage fails `intent_hash`/signature verification (`KF_ERR_INTENT_TAMPERED`). |
+| AC-bridge-19 | With no genuine session binding, `mutate`/`destructive` are rejected (`KF_ERR_CB_UNAVAILABLE`); no certificate-only path exists. |
+| AC-bridge-20 | Degraded read-only mode requires explicit opt-in, is audited per use, appears in `doctor`, and cannot authorize `mutate`/`destructive`. |
+| AC-bridge-21 | An expired queued intent is rejected and requires new approval + new intent + new signature + new idempotency key. |
+| AC-bridge-22 | Duplicate delivery with the same idempotency key produces exactly one effect and returns the stored result. |
+| AC-bridge-23 | An approval is consumed exactly once, even under concurrent duplicate submissions. |
+| AC-bridge-24 | MCP `2026-07-28` is driven statelessly: no `initialize`, no session header, `server/discover` used, `ping` not used. |
+
+
+---
+
+## 11. Secret Vault and Cloud Consent
+
+This section resolves **COR-06** (vault provisioning and limits) and **COR-07** (consent record and
+fail-closed evaluation).
+
+### 11.1 Secret vault (COR-06)
+
+#### 11.1.1 Goals and non-goals
+
+**Goals:** secrets encrypted at rest; a master key that is never stored in plaintext beside the
+vault; key separation by purpose; rotation; a recovery path; explicit behaviour on key loss.
+**Non-goals:** defending against a fully compromised host with a live unlocked process; hardware
+root of trust (deferred, D-10); guaranteed memory zeroization (§11.1.10).
+
+#### 11.1.2 Key hierarchy
+
+| Key | Size | Derivation / storage |
+|---|---|---|
+| Master key `MK` | 256-bit random | Generated once; **never** written in plaintext |
+| Passphrase KEK | 256-bit | `scrypt(passphrase, salt, N, r, p)`; salt + params stored in header |
+| Wrapped `MK` | — | `AES-256-GCM(KEK, MK)`, AAD = header; stored in a **separate directory** from vault ciphertext |
+| Recovery KEK | 256-bit | `scrypt(recovery_code, recovery_salt, ...)`; wraps `MK` into a separate recovery blob |
+| Subkeys | 256-bit each | `HKDF-SHA256(MK, info=purpose)` → `meta`, `data`, `backup`, `audit` |
+| Item DEK | 256-bit random | Per item; wrapped under the `data` subkey |
+
+**Key separation rule.** No key is used for two purposes. The `data` subkey never encrypts metadata;
+the `audit` subkey never encrypts user data; the passphrase KEK never encrypts items directly.
+
+**Location rule (binding).** The vault ciphertext and the wrapped `MK` live in **different
+directories**, both `0700`/`0600`. The plaintext `MK` exists only in process memory while unlocked.
+Storing `MK` or the passphrase in the same file, directory, or environment as the vault is refused
+by configuration validation.
+
+#### 11.1.3 Headless provisioning (Linux and Termux)
+
+There is no universal OS keyring or TPM on headless Linux or Termux. Provisioning is therefore
+explicit:
+
+| Method | How | Notes |
+|---|---|---|
+| Interactive TTY | `vault init` prompts with echo disabled | Default; recommended |
+| Operator pipe | `--passphrase-fd` reads from a pipe/file descriptor at start | Documented risk: the operator must not persist it |
+| Recovery code | Generated at init, displayed once | Second independent unlock path |
+
+`scrypt` parameters: default `N=2^17, r=8, p=1` (≈128 MiB); a low-RAM profile (`N=2^15`) is selected
+on constrained Termux devices and recorded in the header. Parameters are stored so future unlocks
+reproduce the derivation; they are not secret.
+
+#### 11.1.4 Encryption format
+
+- Algorithm: **AES-256-GCM**, 96-bit random nonce, 128-bit tag.
+- AAD binds `{ vault_id, item_id, item_version, purpose }` so ciphertext cannot be moved between
+  items or purposes.
+- Nonce uniqueness is per `(key, item_version)`; a nonce is never reused with the same key.
+- Item record stores: `item_id`, `version`, `nonce`, `ciphertext`, `tag`, `wrapped_dek`,
+  `dek_nonce`, `aad_hash`.
+
+#### 11.1.5 Rotation
+
+| Rotation | Operation | Cost |
+|---|---|---|
+| Passphrase change | Re-derive KEK, re-wrap `MK`, re-wrap recovery blob if requested | Cheap; no data re-encryption |
+| Data-key rotation | New `data` subkey version; re-wrap every item DEK; retire old subkey after verification | Moderate; no item ciphertext rewrite |
+| Full re-encryption | New `MK`; re-encrypt items | Expensive; optional |
+
+A rotation journal records progress so an interrupted rotation can resume or roll back without
+leaving items undecryptable.
+
+#### 11.1.6 Unattended unlock — declared impossible
+
+**Statement.** Unattended (no-human) unlock is **impossible** without persisting a secret somewhere.
+Any design that unlocks at boot with no operator input must store the passphrase, the `MK`, or an
+equivalent capability. That defeats the separation invariant.
+
+Consequences:
+- Headless/systemd deployments require an operator-supplied secret **at start** (TTY, fd, or
+  systemd credential passed once). KyawForge does not persist it.
+- A flag `--allow-unattended` exists only to acknowledge a **degraded** mode where the operator
+  supplies the secret from an external mechanism; the acknowledgment is audited. It does not make
+  the mode secure, and it is not the default.
+- If no secret is available at start, the daemon starts **locked**: secrets are unavailable, and
+  operations requiring them fail closed with `KF_ERR_VAULT_LOCKED`.
+
+#### 11.1.7 Secret handling in processes
+
+- Secrets are resolved in the daemon and passed to consumers as short-lived handles, not as
+  environment variables.
+- Child processes (MCP servers, plugins) MUST receive a **scrubbed environment** constructed from an allowlist;
+  no vault value, provider key, or token is ever placed in a child environment (INV-09).
+- Secrets never appear in logs, audit rows, error messages, metrics labels, or crash dumps
+  (`RLIMIT_CORE=0`).
+
+#### 11.1.8 Recovery and backup
+
+- **Recovery code:** 256-bit random, shown once at init (base32). It wraps `MK` independently of the
+  passphrase. Losing the passphrase but keeping the recovery code still allows unlock.
+- **Backup contents:** vault ciphertext + header + wrapped `MK` + recovery blob. Never plaintext
+  `MK`. The wrapped `MK` is useless without the passphrase or recovery code.
+- **Backup procedure:** use the DB worker online backup (§8.9) for the ciphertext database; verify
+  integrity on the copy before publishing.
+- **Restore:** requires the passphrase or recovery code; a restore without either is refused.
+
+#### 11.1.9 Key loss
+
+- If **both** the passphrase and the recovery code are lost, the data is **unrecoverable**. There is
+  no backdoor, escrow, or vendor recovery.
+- Re-initialization destroys existing ciphertext only after explicit, typed confirmation; the
+  operation is audited.
+- A locked vault never falls back to plaintext storage.
+
+#### 11.1.10 Memory zeroization — honest limitation
+
+JavaScript cannot guarantee zeroization:
+- Strings are immutable and may be copied by the engine; `Buffer.fill(0)` clears only that buffer,
+  and copies may persist until GC.
+- Secrets are therefore handled as `Buffer`s, zeroed after use, never stringified, never logged, and
+  never placed in long-lived structures.
+- This is **`BEST_EFFORT`**. The document does not claim reliable zeroization, and no security
+  property depends on it.
+
+#### 11.1.11 Acceptance criteria
+
+| ID | Criterion |
+|---|---|
+| AC-vault-06 | Vault ciphertext and wrapped `MK` are in different directories; a config validator rejects same-directory placement. |
+| AC-vault-07 | Unlock with the recovery code works when the passphrase is unavailable; the reverse also works. |
+| AC-vault-08 | Rotation interrupted at any journal step leaves every item decryptable (resume or rollback). |
+| AC-vault-09 | A child process environment contains zero secret values (probe test). |
+| AC-vault-10 | With no secret at start, the daemon runs locked and secret-dependent ops fail closed. |
+| AC-vault-11 | Key loss with both factors produces a deterministic unrecoverable state, not partial plaintext. |
+
+---
+
+### 11.2 Cloud consent (COR-07)
+
+#### 11.2.1 Consent record
+
+| Field | Meaning |
+|---|---|
+| `grant_id` | Unique grant identifier. |
+| `provider` | Provider identity (e.g., an OpenAI-compatible endpoint name). |
+| `endpoint_host` | Exact host the grant applies to. |
+| `data_class` | Highest data class authorized (`D0`–`D2`; **`D3` is never grantable**). |
+| `scope[]` | Operations authorized (e.g., `chat.completions`, `embeddings`, `media.transcribe`). |
+| `purpose` | Human-readable reason recorded at consent time. |
+| `consent_version` | Policy schema version in force when consent was granted. |
+| `issued_at`, `expires_at` | Validity window. |
+| `revoked_at` | Set on revocation. |
+| `granted_by`, `device_id` | Who granted it and from which device. |
+| `signature` | Integrity over the grant record. |
+
+#### 11.2.2 Evaluation — fail closed
+
+An egress request is permitted only if **all** hold:
+
+1. A grant exists for the exact `provider` and `endpoint_host`.
+2. `revoked_at` is null.
+3. `now < expires_at`.
+4. `consent_version` equals the current policy schema version (a version bump invalidates old
+   grants until re-consent).
+5. The requested `data_class` is **≤** the grant's `data_class`, and is never `D3`.
+6. The requested operation is within `scope[]`.
+7. The effective merged policy (§11.2.3) still permits egress.
+
+If any check fails → **deny** with `KF_ERR_CONSENT_*`. There is no "warn and continue" path.
+
+#### 11.2.3 Most-restrictive-wins
+
+Effective policy is the **intersection** of every applicable source:
+
+| Source | Can it widen? |
+|---|---|
+| Profile (user config) | No |
+| Daemon policy | No |
+| CLI overrides | No |
+| Paired-device grants | No |
+
+A narrower source always wins. A device grant cannot widen the profile; a CLI flag cannot widen the
+daemon. This rule is enforced in one merge function used by every component (AC-daemon-05).
+
+#### 11.2.4 Scrubbing is not consent
+
+Redaction, hashing, truncation, or removing identifiers **reduces** what leaves the host but does
+**not** authorize egress. A scrubbed payload still requires a valid grant. The two controls are
+independent and both apply.
+
+#### 11.2.5 Enforcement point
+
+- `EgressBroker` in `core-daemon` is the only component that initiates outbound connections.
+- Adapters receive a broker capability; they do not receive a socket or a fetch function.
+- **Enforcement label:** `ENFORCED` architecturally (no other egress path exists in shipped code);
+  `BEST_EFFORT` against in-process code that imports `node:net` directly. Strong mode runs adapters
+  in an `ISO_PROCESS` host with an outbound allowlist, which is `BEST_EFFORT` on Linux and
+  `UNAVAILABLE` on Termux.
+- The limitation is stated rather than hidden: a policy boundary is not an OS boundary unless strong
+  mode is available.
+
+#### 11.2.6 Revocation and expiry
+
+- Revocation is immediate for future requests; the next egress check fails.
+- Requests already transmitted cannot be recalled. This is stated, not glossed over.
+- Expiry is enforced per request; there is no grace period.
+- A device can revoke its own grants; the daemon can revoke any grant.
+
+#### 11.2.7 Audit
+
+Every egress decision (allow or deny) writes an audit event: `grant_id`, provider, host, data class,
+scope, bytes, timestamp, decision, and reason code. Secrets and payload content are never recorded.
+
+#### 11.2.8 Acceptance criteria
+
+| ID | Criterion |
+|---|---|
+| AC-consent-01 | Missing, expired, revoked, or version-mismatched grants all deny (table-driven, 100%). |
+| AC-consent-02 | A `D3` egress request is denied even with a `D2` grant and even with a forged `D3` grant. |
+| AC-consent-03 | A device grant cannot widen the profile; the 3-source merge yields the intersection in 100% of cases. |
+| AC-consent-04 | Scrubbed payloads without a grant are still denied. |
+| AC-consent-05 | With `LOCAL_ONLY`, zero egress occurs; the broker is the only caller of the network API (static check). |
+| AC-consent-06 | Every allow/deny produces exactly one audit event with no payload content. |
+
+
+---
+
+## 12. Update Manager: Trust Anchors, Signatures, Anti-Rollback, Recovery
+
+This section resolves **COR-08**.
+
+### 12.1 Trust anchor provisioning and rotation
+
+**Rule UA-1 (bundle cannot be its own anchor).** Verification reads trust anchors only from the
+**installed trust store** (delivered by the installer or compiled into the bootstrap). Any
+`trust_anchor`, `public_key`, or equivalent field inside an update bundle is ignored and its
+presence is grounds for rejection (`KF_ERR_UPDATE_SELF_ANCHOR`).
+
+**Two-tier key model**
+
+| Key | Lifetime | Storage | Role |
+|---|---|---|---|
+| Root key (Ed25519) | Long-lived, offline | Baked into installer / bootstrap trust store | Signs release-key delegations and rollback authorizations |
+| Release key(s) (Ed25519) | Rotated periodically | Used by the release pipeline | Signs update manifests |
+
+**Provisioning.** The root public key is delivered out-of-band: in the signed installer, or pinned
+in the bootstrap binary. It is never fetched over the update channel.
+
+**Rotation.**
+- Release-key rotation: root signs a delegation `{ key_id, release_pubkey, not_before, not_after }`.
+  The daemon accepts a manifest only if its `key_id` resolves to a valid, unexpired delegation.
+- Root-key rotation: requires a new installer/bootstrap (out-of-band), because the root is the
+  anchor. The new installer may carry both old and new roots during a transition.
+- Revocation: a root-signed revocation list marks `key_id`s invalid; revoked keys are rejected even
+  if a delegation exists.
+
+### 12.2 Manifest
+
+| Field | Meaning |
+|---|---|
+| `schema_version` | Manifest format version. |
+| `release_version` | Human-readable version. |
+| `release_epoch` | **Monotonic integer**; the anti-rollback counter. |
+| `key_id` | Which release key signed this manifest. |
+| `artifacts[]` | `{ path, sha256, size }` for every file. |
+| `schema_epoch_min`, `schema_epoch_max` | DB schema compatibility window. |
+| `min_runtime` | Minimum Node runtime. |
+| `created_at` | Issue time. |
+| `signature` | Ed25519 over the canonical manifest (excluding the signature field). |
+
+### 12.3 Verification order (binding)
+
+1. Parse and schema-validate the manifest (reject unknown critical fields).
+2. Resolve `key_id` against the trust store; reject unknown/expired/revoked keys.
+3. **Verify the manifest signature** over canonical bytes.
+4. **Then** verify each artifact's SHA-256 and size.
+5. Check `release_epoch` against the stored epoch (anti-rollback, §12.4).
+6. Check `schema_epoch` window and `min_runtime`.
+7. Check free disk space for staging.
+
+Signature-before-digest is deliberate: digest values are only trustworthy once the manifest is
+authenticated. Verifying digests first would let an attacker force expensive hashing with a forged
+manifest.
+
+### 12.4 Anti-rollback and migration compatibility
+
+- The highest accepted `release_epoch` is stored in the **primary DB** with `synchronous=FULL` and
+  mirrored to a small file for bootstrap.
+- A manifest with `release_epoch ≤ stored` is rejected (`KF_ERR_UPDATE_ROLLBACK_BLOCKED`) unless it
+  carries a **root-signed rollback authorization** naming the target epoch and a reason.
+- Even with authorization, the rollback manifest is signature- and digest-verified like any other.
+- **Migration compatibility:** the daemon refuses an update whose `schema_epoch` window excludes its
+  current schema, or that would require a downgrade. A pre-migration backup is taken automatically
+  (§8.9). Rolling code back across a schema change requires restoring that backup; otherwise the
+  older code refuses to start with `KF_ERR_DB_SCHEMA_TOO_NEW` (§8.10).
+
+### 12.5 Atomic staging and swap
+
+1. Download/extract into `staging/<epoch>/` on the **same filesystem** as `current`.
+2. Verify (§12.3) inside staging.
+3. Write a journal entry `VERIFIED`.
+4. Swap atomically: rename `current` → `previous`, `staging/<epoch>` → `current`; where available use
+   an atomic exchange (`renameat2(RENAME_EXCHANGE)`); otherwise a symlink flip plus `rename`.
+5. `fsync` the parent directory so the swap is durable.
+6. Start the new version, run health checks; on success write `COMMITTED`; keep `previous` as N-1.
+
+No partially written tree is ever made `current`: staging is complete and verified before the swap.
+
+### 12.6 Interrupted-update recovery
+
+The journal has explicit states; on startup `recover()` inspects it:
+
+| Journal state at crash | Recovery action |
+|---|---|
+| `STAGED` / `VERIFIED` | Discard staging; keep `current`. |
+| `SWAPPING` | Determine which tree is complete and verified; complete the swap or restore `previous`. Never leave a partial `current`. |
+| `ACTIVATED` (health pending) | Run health checks; pass → `COMMITTED`; fail → roll back to `previous`. |
+| `COMMITTED` | No action; clean old staging. |
+| `ROLLED_BACK` | No action; clean staging. |
+
+Recovery is deterministic and idempotent; running it twice yields the same state.
+
+### 12.7 Rollback integrity
+
+- The `previous` tree retains its signed manifest. A rollback re-verifies signature and digests
+  before activating it.
+- An unsigned or digest-mismatched rollback target is refused.
+- A rollback that would violate anti-rollback requires the root-signed authorization (§12.4).
+
+### 12.8 Acceptance criteria
+
+| ID | Criterion |
+|---|---|
+| AC-update-05 | A bundle containing its own trust anchor is rejected (`KF_ERR_UPDATE_SELF_ANCHOR`). |
+| AC-update-06 | A manifest signed by an unknown, expired, or revoked `key_id` is rejected. |
+| AC-update-07 | Digests are checked only after a valid signature; a forged manifest never triggers hashing. |
+| AC-update-08 | Power loss at every journal state recovers to a verified, bootable tree. |
+| AC-update-09 | A rollback to an unverified tree is impossible; the N-1 manifest is re-verified. |
+| AC-update-10 | A `release_epoch` regression is blocked without a root-signed authorization. |
+| AC-update-11 | An update requiring an incompatible `schema_epoch` is refused before download completes. |
+
+
+---
+
+## 13. Threat Model and Trust Boundaries
+
+### 13.1 Assets
+
+| Asset | Why it matters |
+|---|---|
+| Vault plaintext and master key | Compromise exposes all stored credentials |
+| Provider API keys (BYOK) | Financial and data exposure |
+| User files and repositories | Integrity and confidentiality |
+| Conversation/memory database | Personal content (`D2`) |
+| Device identity and client keys | Impersonation of a paired device |
+| Update trust anchor | Supply-chain integrity of the whole system |
+| Approval/authorization state | Prevents unauthorized side effects |
+| Audit log | Non-repudiation and forensics |
+
+### 13.2 Adversaries
+
+| ID | Adversary | Capability |
+|---|---|---|
+| A1 | Malicious or buggy third-party plugin | Runs as `T1`, may attempt fs/net/secret access |
+| A2 | Compromised MCP server package | Controls its own tool responses; may attempt injection |
+| A3 | Network attacker on the LAN | Can MITM, replay, DNS-rebind |
+| A4 | Stolen or rooted Android device | Holds device keys; may replay commands |
+| A5 | Malicious update or mirror | Can serve arbitrary bundles |
+| A6 | Prompt-injection content | Text that tries to steer the agent into abusive tool calls |
+| A7 | Local unprivileged user (multi-user host) | Can connect to sockets, read world-readable files |
+| A8 | Curious/abusive legitimate user | Tries to bypass consent or approvals |
+| A9 | Disk thief | Has the offline vault and database files |
+
+### 13.3 Trust boundaries
+
+| ID | Boundary | Crossing control | Enforcement |
+|---|---|---|---|
+| TB-1 | CLI ↔ daemon | Unix socket `0600`, peer UID check | `ENFORCED` (Linux) |
+| TB-2 | Daemon ↔ plugin/MCP child | Process spawn, scrubbed env, capability grant, isolation level | `ENFORCED` for env/caps; isolation per §9.3 |
+| TB-3 | Daemon ↔ Android device | Pairing + SAS, Ed25519 intent signatures, TLS 1.3 mTLS, RFC 9266 `tls-exporter` session proof | `ENFORCED` when mTLS + exporter available; else fail closed for `mutate`/`destructive` |
+| TB-4 | Daemon ↔ cloud provider | Egress broker + consent grant | `ENFORCED` architecturally; `BEST_EFFORT` vs in-process bypass |
+| TB-5 | Update bundle ↔ running system | Signature + digest + anti-rollback against out-of-band anchor | `ENFORCED` |
+| TB-6 | At-rest files ↔ disk thief | AES-256-GCM vault, passphrase KDF, file perms | `ENFORCED` cryptographically; perms `BEST_EFFORT` if disk unencrypted |
+
+### 13.4 Threat table
+
+| ID | Threat | Mitigation | Enforcement | Residual risk |
+|---|---|---|---|---|
+| TH-01 | Plugin reads files outside its grant | Path-jail, capability gate, `ISO_NAMESPACE` where available | `ENFORCED` lexical; `BEST_EFFORT` symlink/TOCTOU without `openat2` | Native escape on kernels without `openat2` |
+| TH-02 | Plugin exfiltrates secrets over network | Scrubbed env, no secret handles, egress only via broker | `ENFORCED` for env/handles; network `BEST_EFFORT` in-process | A plugin that imports `node:net` in-process can attempt egress; strong mode mitigates |
+| TH-03 | DNS rebinding to local HTTP MCP server | Origin validation → 403, loopback bind | `ENFORCED` | Misconfigured allowlist |
+| TH-04 | LAN MITM / replay of device commands | TLS 1.3 mTLS, pinning, Ed25519 intent signatures, RFC 9266 session proof, sequence + idempotency | `ENFORCED` | Stolen device with valid keys until revoked |
+| TH-05 | Offline queue replay after expiry | `expires_at` enforced independently of skew; re-approval required | `ENFORCED` | None if clocks sane; skew handled explicitly |
+| TH-06 | Path traversal / symlink escape | Canonical jail, re-check, `openat2` where present | `BEST_EFFORT`/`ENFORCED` per §9.4 | TOCTOU window without `openat2` |
+| TH-07 | Oversized/malformed JSON causing crash or smuggling | Size limits, strict schema, unknown-field rejection | `ENFORCED` | None |
+| TH-08 | Crash during write corrupts DB | WAL, single writer, atomic UoW, crash-injection tests | `ENFORCED` | Hardware/storage faults outside model |
+| TH-09 | `SQLITE_BUSY` under contention | Bounded retry/backoff, typed errors | `ENFORCED` | Caller-visible `KF_ERR_DB_BUSY` under extreme contention |
+| TH-10 | Malicious update / rollback attack | Out-of-band anchor, signature+digest, monotonic epoch | `ENFORCED` | Root key compromise (out of band) |
+| TH-11 | Secrets leak via logs/child env | Redaction chokepoint, env allowlist, no core dumps | `ENFORCED` | Memory zeroization not guaranteed |
+| TH-12 | Cloud over-sharing / consent bypass | Consent grant + fail-closed + most-restrictive-wins | `ENFORCED` policy; `BEST_EFFORT` vs in-process bypass | Adapter that ignores the broker |
+| TH-13 | Prompt injection triggers destructive tool | Approval binding to tool+args, short TTL, single use | `ENFORCED` | User approves without reading |
+| TH-14 | Resource exhaustion by plugin/model | Bounded queues, rlimits/cgroups where available, timeouts | `ENFORCED` for our queues; `BEST_EFFORT` for child RSS | No hard RSS cap without cgroups |
+| TH-15 | Vault brute force | scrypt KDF, high cost params, no oracle on failure | `ENFORCED` | Weak user passphrase |
+| TH-16 | Backup theft | Ciphertext only; wrapped MK useless without passphrase | `ENFORCED` cryptographically | Weak passphrase |
+| TH-17 | Approval reuse | Atomic consume in same UoW as effect | `ENFORCED` | None |
+| TH-18 | Sequence corruption / silent skip | Atomic persistence, explicit skip audit, regression detection | `ENFORCED` | None |
+| TH-19 | Queued intent replayed into a different TLS session | RFC 9266 exporter bound in `SessionProof`; constant-time comparison | `ENFORCED` | None if exporter available; otherwise `mutate`/`destructive` fail closed |
+| TH-20 | Queued intent altered in storage to gain authority | Ed25519 signature over all intent fields; `intent_hash` recomputation | `ENFORCED` | None |
+| TH-21 | Certificate-only binding mistaken for session binding | `tls-server-end-point` explicitly rejected as binding; policy table | `ENFORCED` | Operator misconfiguration |
+| TH-22 | MCP revision confusion (session semantics applied to a stateless revision) | Revision-keyed adapters; `KF_ERR_MCP_REVISION_SEMANTICS` | `ENFORCED` | None |
+
+### 13.5 Abuse cases
+
+- **Confused deputy:** the agent is asked to read `~/.ssh` and send it to a "helper" endpoint. Blocked
+  by path-jail (fs), `D3` egress prohibition, and consent.
+- **Approval laundering:** a broad approval is reused for a different command. Blocked by binding to
+  `canonical_args_hash` and single-use consumption.
+- **Queue flooding:** thousands of offline commands to exhaust the daemon. Bounded queue depth and
+  per-device rate limits reject excess with typed errors.
+- **Plugin persistence:** a plugin tries to write a startup hook. Blocked by capability default-deny
+  and no auto-load of plugin-provided config.
+
+### 13.6 Residual risk statement
+
+The largest residual risks are (1) in-process code bypassing the egress broker when strong mode is
+unavailable, (2) TOCTOU/symlink escapes on kernels without `openat2`, and (3) a user approving a
+destructive action without reading it. These are documented, not eliminated, and are tracked as
+R-01, R-02, and R-03 in §18.
+
+
+---
+
+## 14. Test Strategy and Matrix
+
+All tests are **PLANNED**. The matrix defines what a future implementation must run; it does not
+claim any test has passed.
+
+### 14.1 Levels and gates
+
+| Level | Purpose | Gate |
+|---|---|---|
+| Unit | Pure logic, schemas, policy merge, crypto wrappers | Every PR |
+| Integration | Multi-process: daemon + DB worker + MCP servers + bridge | Every PR (subset), nightly (full) |
+| Security | Adversarial corpus, fuzzing, negative controls | Every PR for changed areas, nightly full |
+| Compatibility | Node 24/26, Android API levels, platforms | Release candidate |
+| Performance | Reproducible benchmark profile (§15) | Release candidate, report-only |
+
+### 14.2 Unit and integration
+
+| ID | Test | Proves |
+|---|---|---|
+| T-UNIT-01 | Canonicalization determinism | AC-contracts-02 |
+| T-UNIT-02 | Error taxonomy completeness | AC-contracts-03 |
+| T-UNIT-03 | Policy merge intersection | AC-daemon-05, AC-consent-03 |
+| T-UNIT-04 | Consent evaluation truth table | AC-consent-01/02/04 |
+| T-UNIT-05 | Sequence acceptance rules | AC-bridge-07/08/09/10 |
+| T-UNIT-06 | Expiry vs skew separation | AC-bridge-02/05/06 |
+| T-UNIT-07 | Vault key separation & nonce uniqueness | AC-vault-02/04 |
+| T-UNIT-08 | Manifest verification order | AC-update-06/07 |
+| T-UNIT-09 | Session-proof canonical bytes and domain separation | AC-bridge-17/18 |
+| T-INT-01 | Dependency-cycle and layer check | §5.3 |
+| T-INT-02 | DB worker request/response + backpressure | AC-db-02 |
+| T-INT-03 | UoW atomicity per op index | AC-db-03 |
+| T-INT-04 | Graceful shutdown under load | AC-db-07, AC-daemon-04 |
+| T-INT-05 | Crash injection at 1000 points | AC-db-05 |
+| T-INT-06 | Concurrent external writer no-loss | §8.5 no-loss obligation |
+| T-INT-07 | Backup + integrity + publish | AC-db-06, AC-memory-04 |
+| T-INT-08 | Migration atomicity | AC-memory-03 |
+| T-INT-09 | MCP transport separation | AC-mcphost-01 |
+| T-INT-10 | MCP limits/timeout/cancel/backpressure | AC-mcphost-04/05, §9.5 |
+| T-INT-11 | Update stage/swap/health/rollback | AC-update-08/09 |
+| T-INT-12 | Device offline queue replay | AC-bridge-01/06/09 |
+| T-INT-13 | Approval consume-once under concurrency | AC-daemon-03, AC-bridge-04 |
+| T-INT-14 | Event loop not blocked by DB | AC-db-01 |
+| T-INT-15 | Offline queue reconnect with fresh exporter | AC-bridge-15/16 |
+| T-INT-16 | Altered queued intent rejected | AC-bridge-18 |
+| T-INT-17 | Proof replay into a different TLS session rejected | AC-bridge-17 |
+| T-INT-18 | MCP `2026-07-28` stateless flow (no initialize, server/discover) | AC-bridge-24, AC-mcp-07 |
+
+### 14.3 Security tests
+
+| ID | Test | Proves |
+|---|---|---|
+| T-SEC-01 | Path traversal + symlink escape corpus | AC-fs-01, TH-06 |
+| T-SEC-02 | TOCTOU race injection (with/without `openat2`) | AC-fs-02 |
+| T-SEC-03 | Plugin env scrubbing probe | AC-sandbox-02, AC-vault-09 |
+| T-SEC-04 | Isolation fail-closed | AC-sandbox-01, AC-iso-01 |
+| T-SEC-05 | Redaction corpus (10k secrets) | AC-obs-01 |
+| T-SEC-06 | Origin validation / DNS rebinding | AC-mcp-04, TH-03 |
+| T-SEC-07 | Oversized/malformed frame fuzz | AC-mcp-05, TH-07 |
+| T-SEC-08 | Replay/idempotency flood | AC-bridge-01/09 |
+| T-SEC-09 | Consent bypass attempts | AC-consent-02/04/05 |
+| T-SEC-10 | Update tamper/self-anchor/rollback | AC-update-01/05/10 |
+| T-SEC-11 | Vault tamper & auth failure | AC-vault-03 |
+| T-SEC-12 | Same-UID IPC enforcement | AC-daemon-01 |
+| T-SEC-13 | Secret absence in audit/logs/metrics | AC-consent-06, AC-obs-01 |
+| T-SEC-14 | Malicious plugin corpus (fs/net/proc) | TH-01/02/14 |
+| T-SEC-15 | Exporter unavailable → mutate/destructive fail closed | AC-bridge-19 |
+| T-SEC-16 | Degraded read-only mode boundaries and audit | AC-bridge-20 |
+| T-SEC-17 | Expired queued intent requires re-approval | AC-bridge-21 |
+| T-SEC-18 | Duplicate idempotency produces one effect | AC-bridge-22 |
+| T-SEC-19 | Approval consumed exactly once under concurrency | AC-bridge-23 |
+| T-SEC-20 | Certificate-only binding rejected as session binding | TH-21 |
+
+### 14.4 Compatibility tests
+
+| ID | Dimension | Matrix |
+|---|---|---|
+| T-COMPAT-01 | Node runtime | 24.15.0 (floor), 24.24.0 (pinned), 26.15.1 (conditional) |
+| T-COMPAT-02 | `node:sqlite` behavior | pragmas, backup, error codes on each runtime |
+| T-COMPAT-03 | OS | Linux x86_64, Linux ARM64, Termux, Windows/macOS (planned) |
+| T-COMPAT-04 | Android API levels | `minSdk` → `targetSdk`, hardware/software keys |
+| T-COMPAT-05 | TLS/Ed25519 client cert | supported/unsupported cells (§10.4.4) |
+| T-COMPAT-06 | MCP revisions | `2026-07-28`, `2025-11-25`, `2025-06-18` servers; revision-keyed headers and lifecycle |
+| T-COMPAT-07 | MCP session semantics per revision | `2026-07-28` stateless (no session) vs `2025-11-25`/`2025-06-18` session mechanisms |
+| T-COMPAT-08 | Android RFC 9266 exporter availability | per API level and device; fail-closed path verified |
+
+**Node 26 rule.** Node 26 is promoted from conditional to supported only when T-COMPAT-01/02 pass
+fully and the PM signs D-01. Until then, running on Node 26 is unsupported.
+
+### 14.5 Performance tests
+
+| ID | Test | Output |
+|---|---|---|
+| T-PERF-01 | Idle RSS/PSS, 10 min, 5 s sampling | p50/p95/max |
+| T-PERF-02 | Load profile, 30 min | p50/p95/p99 RSS, CPU, DB latency |
+| T-PERF-03 | DB queue latency under saturation | p50/p95/p99, overflow behavior |
+| T-PERF-04 | Backup duration vs DB size | seconds/GB |
+| T-PERF-05 | Cold vs warm start | time to ready |
+
+### 14.6 Fixtures
+
+- `fixtures/db`: WAL snapshots, corrupted files, crash-injection seeds.
+- `fixtures/updates`: valid signed manifests, tampered artifacts, self-anchor bundles, rollback manifests.
+- `fixtures/plugins`: malicious corpus (fs escape, net egress, fork bomb, memory hog).
+- `fixtures/secrets`: synthetic keys/tokens for redaction testing.
+
+### 14.7 Release gates
+
+A release candidate is blocked if any of the following fail: T-INT-01/03/05/06/15/17,
+T-SEC-01/03/05/09/10/15/17, T-COMPAT-01/04/05/07, and the performance report is missing.
+
+---
+
+## 15. Performance Baseline (Reproducible, Report-Only)
+
+This section replaces any universal memory guarantee (e.g., "<100 MB RSS"). No such universal claim
+is made. Memory depends on device, runtime, model size, and workload.
+
+### 15.1 Benchmark profile (ARM64 Termux, low RAM)
+
+| Parameter | Value |
+|---|---|
+| Device class | ARM64 Android phone/tablet, **4 GB RAM** reference profile (exact model recorded per run) |
+| OS | Android with Termux; kernel version recorded |
+| Runtime | Node 24.24.0 (pinned); Node 26 run separately when conditional testing is enabled |
+| Storage | eMMC/UFS; free space ≥ 2 GB |
+| Locale/timezone | Recorded; irrelevant to memory but recorded for reproducibility |
+| Build | Same commit hash; `--max-old-space-size` recorded (heap only, not RSS) |
+
+### 15.2 Measurement protocol
+
+| Phase | Duration | Sampling | Metrics |
+|---|---|---|---|
+| Cold start | Until ready | 100 ms | Time to ready, peak RSS |
+| Idle | **10 min** | **5 s** | RSS/PSS, CPU %, event-loop delay, open FDs |
+| Load | **30 min** | **5 s** | RSS/PSS, CPU %, DB latency p50/p95/p99, queue depths, WAL size |
+| Shutdown | Until exit | 100 ms | Time to exit, final WAL checkpoint |
+
+- On Android, report **PSS** (proportional set size) alongside RSS; RSS overstates shared pages.
+- Each phase runs **3 times**; report the median and the spread.
+- Load profile is fixed: e.g., 1 chat turn per 30 s with 2 tool calls, plus 1 DB write per turn.
+- The same script and fixture set are used across runs; the script version is recorded.
+
+### 15.3 Report-only baseline
+
+The benchmark produces a report with measured values. It is **report-only** at v1.1.2: there are no
+hard pass/fail thresholds yet, because no measurements exist. Tentative, non-binding targets for
+the 4 GB Termux profile (to be ratified after the first three runs, D-12):
+
+| Metric | Tentative target (report-only) |
+|---|---|
+| Idle RSS (daemon, no model loaded) | ≤ 120 MB |
+| Idle PSS (Android) | ≤ 90 MB |
+| Peak RSS during 30-min load | ≤ 300 MB |
+| DB latency p95 (single-row UoW) | ≤ 20 ms |
+| Event-loop delay p99 | ≤ 50 ms |
+| Time to ready (cold) | ≤ 5 s |
+
+These are **targets to observe**, not guarantees. Exceeding a target produces a report entry and a
+discussion, not an automatic failure.
+
+### 15.4 Reproducibility requirement
+
+Two runs on the same device, same commit, same runtime must agree within **±10%** on median RSS and
+DB p95 latency; otherwise the harness or environment is considered unstable and the run is invalid.
+
+### 15.5 Explicit non-claims
+
+- No universal RSS ceiling is promised on any platform.
+- `--max-old-space-size` bounds V8 old-space only; it does not bound total RSS.
+- Model memory (llama.cpp/Ollama) is external to the daemon and reported separately.
+- Termux/Android memory accounting differs from desktop Linux; PSS is reported to avoid misleading
+  comparisons.
+
+
+---
+
+## 16. Milestones (M0 Onward)
+
+All milestones are **PLANNED**. Entry criteria must be met before work starts; exit criteria must
+be demonstrated (tests, review, artifacts) before the milestone is closed. No milestone is
+complete at v1.1.2.
+
+| Milestone | Goal | Entry criteria | Exit criteria |
+|---|---|---|---|
+| **M0** | Ratify v1.1.3-spec | This document circulated | **NOT CLOSED.** Requires the GPT-6 full-document audit of v1.1.3 (currently `PENDING`), PM sign-off in §19, all COR-01…COR-12 accepted, and no open blocker in §18 |
+| **M1** | Skeleton + contracts + observability | M0 closed | Monorepo created; `contracts` + `observability` implemented; dependency-cycle check (T-INT-01) green; redaction corpus (T-SEC-05) green; no module imports `node:sqlite` except `memory-engine` |
+| **M2** | DB worker + memory-engine | M1 closed | Worker protocol implemented; pragmas asserted; UoW atomicity (T-INT-03); crash injection (T-INT-05); no-loss (T-INT-06); backup (T-INT-07); migrations (T-INT-08) all green |
+| **M3** | Secret vault | M2 closed | Key hierarchy, AES-256-GCM, HKDF subkeys, rotation, recovery, key-loss behaviour; AC-vault-01…11 green |
+| **M4** | MCP host + `fs` server | M1 closed | Transport separation (T-INT-09); version negotiation (T-COMPAT-06); limits/cancel (T-INT-10); path-jail corpus (T-SEC-01/02) green |
+| **M5** | Plugin sandbox + remaining MCP servers | M4 closed | Capability probe + fail-closed (T-SEC-04); env scrubbing (T-SEC-03); `git`, `sqlite-eval`, `media-srt` with AC-mcpsrv-01…04 green |
+| **M6** | Inference + core-daemon | M2, M4 closed | Bounded CPU queue; policy merge (T-UNIT-03); egress broker + consent (T-UNIT-04, T-SEC-09); approval consume-once (T-INT-13); zero egress under `LOCAL_ONLY` (AC-daemon-02) |
+| **M7** | CLI | M6 closed | Commands implemented; same-UID IPC (T-SEC-12); zero DB/network handles (AC-cli-01); typed errors |
+| **M8** | Bridge + Android | M6 closed | Pairing + SAS; Ed25519 identity; TLS 1.3 mTLS; offline queue (T-INT-12); sequence/replay (T-UNIT-05/06); Android compatibility matrix (T-COMPAT-04/05) executed |
+| **M9** | Update manager | M2 closed | Trust anchors; signature+digest; anti-rollback; atomic swap; recovery (T-INT-11, T-SEC-10) green |
+| **M10** | Hardening + release candidate | M1–M9 closed | Full security suite; Node 24/26 compatibility; performance report (§15); threat model reviewed; residual risks accepted by PM |
+
+**Sequencing notes**
+- M1 is the hard dependency for everything; `contracts` must stabilize first.
+- M2 precedes M3, M6, M9 because they all persist state.
+- M8 depends on M6 (policy/approval) and on the bridge contract from M1.
+- M10 is not a feature milestone; it is evidence collection and risk acceptance.
+
+---
+
+## 17. Decision Log
+
+Status values: `PROPOSED` (awaiting PM), `ACCEPTED` (PM approved), `SUPERSEDED`.
+
+| ID | Decision | Rationale | Status |
+|---|---|---|---|
+| D-01 | Node 24 LTS is the primary runtime; Node 26 stays **conditional** until T-COMPAT-01/02 pass | `node:sqlite` is Release candidate, not Stable; behavior can shift across minors; Node 26 is upstream LTS but unproven for this stack | `PROPOSED` |
+| D-02 | Pin CI to Node 24.24.0; support window `>=24.15.0 <25.0.0` | 24.15.0 is where `node:sqlite` reached Release candidate; pinning one minor makes results reproducible | `PROPOSED` |
+| D-03 | All SQLite access through a dedicated worker thread; no async wrapper | Synchronous API would block the event loop; worker isolates blocking | `PROPOSED` |
+| D-04 | pnpm workspaces, single lockfile | Deterministic installs; strict dependency boundaries | `PROPOSED` |
+| D-05 | TypeScript-only monorepo; no Rust/Python by default | Keeps the toolchain simple; native helpers require a separate decision (D-14); optional OS binaries such as `ffmpeg` are external tools, not modules (C1) | `PROPOSED` |
+| D-06 | Three isolation levels `ISO_NONE`/`ISO_PROCESS`/`ISO_NAMESPACE`; fail closed | Honest about Termux/Windows limits; prevents false "sandbox" claims | `PROPOSED` |
+| D-07 | Ed25519 for device identity; ECDSA P-256 for TLS client certs by default | Platform support for Ed25519 client certs is not universal; separation limits blast radius | `PROPOSED` |
+| D-08 | Vector search deferred; schema leaves room for embeddings | Avoids premature dependency; not required for v1 | `PROPOSED` |
+| D-09 | Consent version bump invalidates existing grants until re-consent | Prevents silent scope drift when policy schema changes | `PROPOSED` |
+| D-10 | TPM/OS keychain integration deferred | Not available on Termux; baseline uses passphrase + recovery code | `PROPOSED` |
+| D-11 | Two-tier update keys (offline root + online release) with out-of-band anchor | Bundle must not supply its own trust anchor | `PROPOSED` |
+| D-12 | Performance is report-only with tentative targets | No measurements exist; hard gates would be arbitrary | `PROPOSED` |
+| D-13 | Support MCP `2026-07-28` and `2025-06-18`; reject others | These are the latest stable and the widely deployed revision; no invented support | `PROPOSED` |
+| D-14 | No native helper (e.g., `openat2` binding) in the baseline | Would add a compiled component and break the TS-only baseline; documented as `BEST_EFFORT` | `PROPOSED` |
+| D-15 | Single-user, single-host daemon; no multi-tenant mode | Keeps trust model and IPC simple | `PROPOSED` |
+
+
+---
+
+## 18. Unresolved Risks
+
+| ID | Risk | Likelihood | Impact | Mitigation / status |
+|---|---|---|---|---|
+| R-01 | In-process adapter ignores the egress broker and opens a socket directly | Medium | High | Strong mode (`ISO_PROCESS` adapter host) where available; static network-API allowlist; code review. Residual on Termux. |
+| R-02 | TOCTOU/symlink escape on kernels without `openat2` | Medium | High | Canonical jail + re-check + `fstat`; documented `BEST_EFFORT`; native helper deferred (D-14). |
+| R-03 | User approves a destructive action without reading it | Medium | High | Bind approval to canonical args hash; show diff/preview; short TTL; single use. Not eliminable. |
+| R-04 | `node:sqlite` API changes in a minor Node release | Medium | Medium | Pin runtime; isolate driver; compatibility tests; Node 26 conditional. |
+| R-05 | Vault passphrase too weak to resist offline brute force | Medium | High | scrypt with high cost; no oracle; guidance; recovery code. User-dependent. |
+| R-06 | Android device with valid keys is stolen and used before revocation | Low | High | Short-lived client certs; daemon-side revocation; optional biometric gate. |
+| R-07 | Termux users believe they have a strong sandbox | Medium | Medium | Documentation states `BEST_EFFORT`; `doctor` reports capability; fail closed for strict plugins. |
+| R-08 | Performance targets prove unrealistic on 4 GB devices | Medium | Low | Report-only baseline; targets ratified after three runs (D-12). |
+| R-09 | Update root key compromise | Low | Critical | Offline root; two-tier; revocation list; out-of-band rotation. Out of technical scope to fully prevent. |
+| R-10 | Unattended deployments cannot unlock the vault | High | Medium | Declared impossible; operator-supplied secret at start; locked mode fails closed. |
+| R-11 | MCP ecosystem revision drift | Medium | Medium | Negotiated revisions; reject unknown; no invented support; adapter isolation for deprecated transport. |
+| R-12 | Disk not encrypted; file perms are the only at-rest control outside the vault | Medium | Medium | Vault encrypts secrets; recommend full-disk encryption; perms `BEST_EFFORT`. |
+| R-13 | Windows/macOS isolation is weaker than Linux, and the Windows/macOS local IPC peer-credential mechanism is unspecified | Medium | Medium | `BEST_EFFORT` labels; fail closed for strict plugins; IPC peer-credential `TBD`; platform support marked planned. |
+| R-14 | Sequence/approval state lost if primary DB is restored from an old backup | Low | High | Pre-restore watermark check; regression detection; require resync/re-pair. |
+| R-15 | Android TLS stack may not expose an RFC 9266 exporter, making `mutate`/`destructive` unavailable over LAN | Medium | Medium | Runtime probe; fail closed (`KF_ERR_CB_UNAVAILABLE`); `doctor` reports it; USB/loopback remains available. |
+
+---
+
+## 19. PM Approval Checklist
+
+The PM (Aung Myo Kyaw) must explicitly approve each item. Unchecked items block M0 closure.
+
+### 19.1 Scope and status
+
+- [ ] Confirm every module is **PLANNED** and no section implies implementation.
+- [ ] Confirm v1.1.2-spec supersedes v1.1.1-spec (and v1.1.0-spec) and is the design baseline.
+- [ ] Confirm non-goals (§0.3), especially no Rust/Python and no `node-gyp` SQLite.
+
+### 19.2 Runtime
+
+- [ ] Approve Node 24 as primary with CI pinned to 24.24.0 and floor 24.15.0 (D-02).
+- [ ] Approve Node 26 as **conditional** until T-COMPAT-01/02 pass (D-01).
+- [ ] Acknowledge `node:sqlite` is Stability 1.2 (Release candidate), not Stable.
+
+### 19.3 Persistence
+
+- [ ] Approve the DB worker model and single-writer rule (D-03).
+- [ ] Approve `synchronous=FULL` for the primary DB (§8.11).
+- [ ] Approve retry/backoff parameters and the `KF_ERR_DB_BUSY` terminal behaviour (§8.5).
+- [ ] Approve the worker-termination hard ceiling as the only mid-statement cancellation (§8.6).
+
+### 19.4 Security
+
+- [ ] Approve isolation levels and the fail-closed rule (D-06).
+- [ ] Approve that Termux is `BEST_EFFORT`, never a strong sandbox (§9.3).
+- [ ] Approve Ed25519 identity + ECDSA P-256 TLS client certs (D-07).
+- [ ] Approve the vault key hierarchy, separation rule, and unattended-unlock impossibility (§11.1).
+- [ ] Approve the consent schema, fail-closed evaluation, and most-restrictive-wins (§11.2).
+- [ ] Approve "scrubbing is not consent" as policy.
+- [ ] Approve the update trust model and anti-rollback (D-11).
+
+### 19.5 Accuracy and claims
+
+- [ ] Approve removal of any universal RSS guarantee; adopt the report-only baseline (§15).
+- [ ] Approve the MCP revisions supported (`2026-07-28`, `2025-06-18`) and rejection of others (D-13).
+- [ ] Approve that no `openat2`-level TOCTOU protection is claimed without a native helper (D-14).
+- [ ] Approve that memory zeroization is `BEST_EFFORT` only (§11.1.10).
+
+### 19.6 Process
+
+- [ ] Approve milestones M0–M10 and their entry/exit criteria (§16).
+- [ ] Approve the release gates (§14.7).
+- [ ] Accept residual risks R-01…R-14 or assign owners and deadlines.
+- [ ] Approve the decision log D-01…D-15 or request changes.
+
+### 19.7 Sign-off
+
+- [x] Research & Review (Gemini) accuracy review recorded (TRANSMISSION, 2026-12-24; C1–C5).
+- [x] GPT-6 technical audit of v1.1.2 recorded as `REQUEST_CHANGES` (findings F1–F4).
+- [x] Findings F1–F4 applied in v1.1.3 (§22.5).
+- [ ] GPT-6 full-document audit of v1.1.3 recorded (currently **`PENDING`**).
+- [ ] PM confirmation that M0 may close.
+- [ ] PM signature and date: ______________________
+
+
+---
+
+## 20. Appendix A — Error Taxonomy
+
+Every error is `KF_ERR_<DOMAIN>_<CONDITION>` with exactly one class: `retryable`, `terminal`, or
+`fatal`. `fatal` means the subsystem must stop and enter a degraded state.
+
+| Code | Class | Meaning |
+|---|---|---|
+| `KF_ERR_WIRE_INVALID` | terminal | Envelope/schema validation failed. |
+| `KF_ERR_WIRE_UNSORTABLE` | terminal | Value cannot be canonically serialized. |
+| `KF_ERR_CAPABILITY_DENIED` | terminal | Tool/plugin lacks the required capability. |
+| `KF_ERR_CONSENT_MALFORMED` | terminal | Grant record failed validation. |
+| `KF_ERR_CONSENT_MISSING` | terminal | No grant for provider/host/scope. |
+| `KF_ERR_CONSENT_EXPIRED` | terminal | Grant past `expires_at`. |
+| `KF_ERR_CONSENT_REVOKED` | terminal | Grant revoked. |
+| `KF_ERR_CONSENT_VERSION_MISMATCH` | terminal | `consent_version` ≠ current policy. |
+| `KF_ERR_CONSENT_SCOPE` | terminal | Operation outside grant scope. |
+| `KF_ERR_CONSENT_DATA_CLASS` | terminal | Requested data class exceeds grant. |
+| `KF_ERR_CONSENT_D3_FORBIDDEN` | fatal | Attempt to egress `D3` (never permitted). |
+| `KF_ERR_EGRESS_DENIED` | terminal | Egress refused by policy (e.g., `LOCAL_ONLY`). |
+| `KF_ERR_DB_OPEN` | fatal | Cannot open database. |
+| `KF_ERR_DB_BUSY` | retryable | Contention budget exhausted; caller may retry. |
+| `KF_ERR_DB_TIMEOUT` | retryable | UoW deadline/hard ceiling exceeded. |
+| `KF_ERR_DB_QUEUE_FULL` | retryable | Worker queue depth exceeded. |
+| `KF_ERR_DB_CORRUPT` | fatal | `SQLITE_CORRUPT`/`SQLITE_NOTADB`; degraded mode. |
+| `KF_ERR_DB_CONSTRAINT` | terminal | Constraint violation; logic error. |
+| `KF_ERR_DB_FULL` | terminal | `SQLITE_FULL`. |
+| `KF_ERR_DB_READONLY` | terminal | `SQLITE_READONLY`. |
+| `KF_ERR_DB_IO` | retryable | I/O error after limited retries. |
+| `KF_ERR_DB_WORKER_DEAD` | retryable | Worker exited; supervisor restarts. |
+| `KF_ERR_DB_BACKUP` | terminal | Backup or integrity verification failed. |
+| `KF_ERR_DB_CLOSING` | retryable | Shutdown in progress. |
+| `KF_ERR_DB_SCHEMA_TOO_NEW` | fatal | Code older than DB `schema_epoch`. |
+| `KF_ERR_DB_TX_ABORTED` | retryable | UoW rolled back; safe to resubmit. |
+| `KF_ERR_INFERENCE_QUEUE_FULL` | retryable | CPU queue saturated. |
+| `KF_ERR_INFERENCE_UNKNOWN_ID` | terminal | Unknown request id. |
+| `KF_ERR_INFERENCE_BACKEND` | retryable | Local backend unreachable/error. |
+| `KF_ERR_MCP_CONFIG` | terminal | Invalid server config. |
+| `KF_ERR_MCP_LIFECYCLE` | retryable | Start/stop failed transiently. |
+| `KF_ERR_MCP_PROTOCOL` | terminal | Protocol violation. |
+| `KF_ERR_MCP_VERSION_UNSUPPORTED` | terminal | No mutually supported revision. |
+| `KF_ERR_MCP_OVERSIZE` | terminal | Frame/body exceeds limit. |
+| `KF_ERR_MCP_BACKPRESSURE` | retryable | Per-server queue full. |
+| `KF_ERR_MCP_TRANSPORT` | retryable | Transport-level failure. |
+| `KF_ERR_MCP_SERVER_EXIT` | retryable | Server process exited. |
+| `KF_ERR_MCP_UNKNOWN_ID` | terminal | Unknown request id. |
+| `KF_ERR_ISOLATION_UNAVAILABLE` | terminal | Required isolation not supported. |
+| `KF_ERR_SANDBOX_KILL` | retryable | Kill signal failed; retry. |
+| `KF_ERR_SANDBOX_UNKNOWN` | terminal | Unknown process handle. |
+| `KF_ERR_PAIR_REJECTED` | terminal | SAS not confirmed or caps refused. |
+| `KF_ERR_PAIR_EXPIRED` | terminal | Pairing nonce expired. |
+| `KF_ERR_PAIR_NONCE_REUSED` | terminal | Replayed pairing QR. |
+| `KF_ERR_CMD_EXPIRED` | terminal | `expires_at` passed; re-approval required. |
+| `KF_ERR_CMD_SIGNATURE` | terminal | Ed25519 verification failed. |
+| `KF_ERR_CLOCK_SKEW` | retryable | `issued_at` outside ±Δ; fix clock and retry. |
+| `KF_ERR_CHANNEL_BINDING` | terminal | Channel binding mismatch. |
+| `KF_ERR_CB_UNAVAILABLE` | terminal | A genuine session binding is required but the exporter is unavailable. |
+| `KF_ERR_SESSION_PROOF` | terminal | `SessionProof` invalid: signature, exporter mismatch, or nonce reuse/expiry. |
+| `KF_ERR_INTENT_TAMPERED` | terminal | Intent bytes do not match `intent_hash` or its signature. |
+| `KF_ERR_MCP_REVISION_SEMANTICS` | terminal | Session/stateless semantics do not match the negotiated MCP revision. |
+| `KF_ERR_SEQ_GAP` | retryable | Gap beyond window; resync required. |
+| `KF_ERR_SEQ_DUPLICATE` | terminal | Sequence already applied with a different key. |
+| `KF_ERR_SEQ_REGRESSION` | fatal | Sequence below high-water; re-pair/resync. |
+| `KF_ERR_IDEMPOTENCY_CONFLICT` | terminal | Same key, different payload hash. |
+| `KF_ERR_APPROVAL_CONSUMED` | terminal | Approval already used. |
+| `KF_ERR_APPROVAL_MISMATCH` | terminal | Args hash differs from approval binding. |
+| `KF_ERR_APPROVAL_EXPIRED` | terminal | Approval TTL elapsed. |
+| `KF_ERR_APPROVAL_ABORTED` | terminal | User aborted the prompt. |
+| `KF_ERR_VAULT_INIT` | terminal | Initialization failed. |
+| `KF_ERR_VAULT_LOCKED` | terminal | Vault locked; unlock required. |
+| `KF_ERR_VAULT_AUTH` | terminal | Authentication failed (no oracle). |
+| `KF_ERR_VAULT_ROTATE` | terminal | Rotation failed; journal retained. |
+| `KF_ERR_VAULT_PLACEMENT` | fatal | Key material placed beside ciphertext; refused. |
+| `KF_ERR_UPDATE_SIGNATURE` | terminal | Manifest signature invalid. |
+| `KF_ERR_UPDATE_SELF_ANCHOR` | terminal | Bundle supplied its own trust anchor. |
+| `KF_ERR_UPDATE_ROLLBACK_BLOCKED` | terminal | Epoch regression without authorization. |
+| `KF_ERR_UPDATE_STAGE` | retryable | Staging failed; disk/IO. |
+| `KF_ERR_UPDATE_APPLY` | terminal | Swap/health failed; rolled back. |
+| `KF_ERR_UPDATE_RECOVER` | fatal | Recovery could not reach a verified state. |
+| `KF_ERR_UPDATE_ROLLBACK` | terminal | Rollback target invalid. |
+| `KF_ERR_IPC_UNAVAILABLE` | retryable | Daemon socket absent. |
+| `KF_ERR_IPC_DENIED` | terminal | Peer UID/credential rejected. |
+| `KF_ERR_CLI_USAGE` | terminal | Invalid command usage. |
+| `KF_ERR_AUDIT_WRITE` | retryable | Audit sink write failed. |
+| `KF_ERR_SHUTDOWN_TIMEOUT` | terminal | Graceful shutdown exceeded deadline. |
+| `KF_ERR_TOOL_FAILED` | terminal | Tool execution failed. |
+| `KF_ERR_TOOL_DENIED` | terminal | Tool call refused by policy. |
+| `KF_ERR_BRIDGE_OFFLINE` | retryable | Device offline; queue retained. |
+| `KF_ERR_DEVICE_UNKNOWN` | terminal | Unregistered/revoked device. |
+
+---
+
+## 21. Appendix B — Canonical Default Policy Values
+
+These values are defaults, not guarantees. Each is configurable within policy bounds; the
+canonical vocabulary (§1) is fixed.
+
+| Domain | Parameter | Default |
+|---|---|---|
+| SQLite | `journal_mode` | `WAL` |
+| SQLite | `foreign_keys` | `ON` |
+| SQLite | `busy_timeout` | `5000` ms |
+| SQLite | `synchronous` (primary) | `FULL` |
+| SQLite | In-flight requests per worker | 1 |
+| SQLite | Pending queue depth | 256 |
+| SQLite | UoW soft deadline | 5000 ms |
+| SQLite | Statement hard ceiling | 15000 ms |
+| SQLite | Max ops per UoW | 1000 |
+| SQLite | Max serialized params per UoW | 4 MiB |
+| SQLite | Read transaction cap | 5000 ms |
+| SQLite retry | Attempts / base / factor / cap / jitter | 5 / 25 ms / 2 / 400 ms / ±20% |
+| SQLite | Restart budget | 3 per 60 s |
+| Inference | Queue depth / concurrency | 8 / 1 |
+| MCP | Max frame/body | 1 MiB |
+| MCP | Max header | 8 KiB |
+| MCP | Request timeout | 60 s |
+| MCP | Concurrency per server | 8 |
+| MCP | Per-server queue depth | 64 |
+| MCP | Idle session timeout | 10 min |
+| MCP | Max tool result | 4 MiB |
+| Bridge | Clock skew tolerance Δ | 120 s |
+| Bridge | Reorder window W | 64 |
+| Bridge | Gap timeout T | 30 s |
+| Bridge | Approval pending wait | 60 s |
+| Bridge | Idempotency retention | 30 days |
+| Bridge | Channel-binding type | `tls-exporter` (RFC 9266) |
+| Bridge | Exporter label / context / length | `EXPORTER-Channel-Binding` / zero-length / 32 bytes |
+| Bridge | Session-proof challenge TTL | 60 s |
+| Bridge | `allow_tls_only_reads` | `false` (audited; never for `mutate`/`destructive`) |
+| Bridge | Command TTL: read / mutate / destructive | 24 h / 15 min / 5 min |
+| Pairing | Nonce lifetime | 5 min |
+| Pairing | Client cert lifetime | 30 days |
+| Vault | KDF | scrypt, N=2^17, r=8, p=1 (low-RAM N=2^15) |
+| Vault | Cipher | AES-256-GCM, 96-bit nonce, 128-bit tag |
+| Vault | Subkey derivation | HKDF-SHA256 |
+| Update | Previous trees retained | 1 (N-1) |
+| Update | Epoch | Monotonic integer |
+| Daemon | Shutdown deadline | 10 s |
+| Performance | Idle phase / sampling | 10 min / 5 s |
+| Performance | Load phase / sampling | 30 min / 5 s |
+
+---
+
+## 22. Changes from v1.1.0-spec
+
+### 22.1 Mandatory corrections resolved
+
+| Correction | v1.1.0 defect | v1.1.1 resolution |
+|---|---|---|
+| COR-01 | Synchronous `node:sqlite` risked the event loop | §8: dedicated DB worker, bounded queue, request/response protocol, transaction ownership, cancellation/timeouts, shutdown, backup |
+| COR-02 | Clock skew and expiry conflated | §10.2: separate `issued_at` skew (±Δ) and `expires_at` authorization lifetime; offline queue survives until expiry; expired requires re-approval |
+| COR-03 | Ordering/replay underspecified | §10.3: FIFO + bounded reorder window, gap policy, out-of-order approvals, duplicate idempotency keys, reconnect replay, atomic sequence/idempotency persistence |
+| COR-04 | Ed25519 and TLS client certs conflated | §10.4: separate identity and channel keys, P-256 TLS default, compatibility matrix, rotation, pinning, revocation, fail-closed fallback |
+| COR-05 | `busy_timeout` treated as sufficient | §8.5: bounded retry/backoff, typed terminal errors, transaction constraints, no-loss tests |
+| COR-06 | Vault provisioning/limits undefined | §11.1: headless provisioning, AES-256-GCM, HKDF separation, rotation, recovery, backup, key loss, unattended-unlock impossibility, no zeroization promise |
+| COR-07 | Consent record incomplete | §11.2: full grant schema, fail-closed evaluation, most-restrictive-wins, scrubbing ≠ consent, revocation/expiry, audit |
+| COR-08 | Update trust/rollback undefined | §12: out-of-band anchor, signature+digest order, anti-rollback epoch, atomic swap, recovery journal, rollback integrity, bundle cannot self-anchor |
+| COR-09 | Supervision called isolation | §9.2–9.3: `ISO_NONE`/`ISO_PROCESS`/`ISO_NAMESPACE`, Linux vs Termux vs Android matrix, `--max-old-space-size` is heap-only, fail closed |
+| COR-10 | MCP claims unverified | §9.1/9.5: revision-specific headers verified against the published spec, transport separation, Origin validation, limits/timeout/backpressure/cancellation/sessions, implementation-specific items labelled |
+| COR-11 | Runtime overstated | §3.2: `node:sqlite` is Stability 1.2 (Release candidate), synchronous; Node 24 primary, Node 26 conditional |
+| COR-12 | Universal `<100 MB RSS` claim | §15: reproducible ARM64 Termux profile, idle/load durations and sampling, PSS/RSS, report-only baseline, explicit non-claims |
+
+### 22.2 Other changes
+
+| Area | Change |
+|---|---|
+| Vocabulary | Added §1 canonical terms (tiers, data classes, egress, capabilities, approval states, isolation levels, consent, command, errors); aliases forbidden. |
+| Invariants | Consolidated as INV-01…INV-10 with enforcement and platform limitation per invariant. |
+| Runtime | Added platform support matrix and the exact `node:sqlite` stability statement. |
+| Architecture | Added Mermaid context diagram, trust zones, process/thread topology, acyclic dependency graph with layering rules, and a complete monorepo tree. |
+| Modules | Added 13 module specifications with interfaces, dependencies, security boundaries, and measurable acceptance criteria; all marked PLANNED. |
+| Testing | Added unit/integration/security/compatibility/performance matrix and release gates. |
+| Process | Added milestones M0–M10 with entry/exit criteria, decision log D-01…D-15, risks R-01…R-14, PM checklist, and error/default appendices. |
+| Claims removed | Universal RSS ceiling; any implication of asynchronous SQLite; any implication that Termux is a strong sandbox; any MCP header/behaviour not verified against the spec; any promise of JS memory zeroization. |
+
+### 22.3 Status of implementation
+
+**Unchanged and explicitly zero.** No code, packages, scaffolding, CI runs, deployments, or
+measurements were produced for v1.1.1, v1.1.2, or v1.1.3. Every module remains `PLANNED`. No acceptance criterion has
+been demonstrated. This version is a corrected design baseline only. **M0 remains open**; the patch
+is submitted as `PATCH_READY_FOR_GPT6_REVIEW`.
+
+### 22.4 Patch v1.1.2 rev 2 (review patch)
+
+| # | Change | Sections |
+|---|---|---|
+| C1 | `ffmpeg` declared an optional **external OS executable** (not a TypeScript, Rust, or Python runtime dependency); absence fails closed. Windows/macOS IPC peer-credential tracked under R-13. | §0.3, §7.2, §7.13, §9.3, §17 (D-05), §18 (R-13) |
+| C2 | `mcp-servers → contracts` (L2 → L0) edge added; the L2 → L0 rule is stated so T-INT-01 matches §5.1. | §5.1, §5.2 |
+| C3 | Channel binding required for all command classes; exporter preferred; certificate binding was treated as a fallback tier. **Superseded by v1.1.3 F1**: RFC 5929 certificate binding is not a session binding and is no longer accepted. | §10.4.3, §20, §21 |
+| C4 | Android `minSdk` 26 (tentative); `targetSdk` TBD pending device/toolchain validation. | §10.4.4, §23 #8 |
+| C5 | Chief Architect review state recorded as `REQUEST_CHANGES` / `PENDING` full-document audit; no approval claimed. | §0.1, §0.1.1, §16 (M0), §19.7, §23 #20 |
+
+### 22.5 Patch v1.1.3 (GPT-6 audit corrections F1–F4)
+
+| # | Finding | Change | Sections |
+|---|---|---|---|
+| F1 | Channel binding was not standards-accurate; certificate binding was treated as a session binding | Replaced with RFC 9266 `tls-exporter` (label `EXPORTER-Channel-Binding`, zero-length context, 32 bytes); `tls-server-end-point` explicitly rejected as a session binding; `mutate`/`destructive` fail closed with `KF_ERR_CB_UNAVAILABLE`; reads-only audited opt-in; local probe evidence labelled as a probe | §10.4.3, §10.4.6, §20, §21, §22.4 (C3 note) |
+| F2 | Offline queue and session proof were conflated | Split `CommandIntent` (durable, signed) from `SessionProof` (ephemeral, never persisted); defined reconnect rebinding against a fresh exporter and fresh daemon nonce; defined tamper/replay/expiry/duplicate/approval semantics; added acceptance tests | §1.8, §10.2, §10.3, §10.5, §13.4, §14.2, §14.3 |
+| F3 | MCP revision history and session semantics were incomplete/incorrect | Added `2025-11-25`; recorded that `2026-07-28` is stateless (no sessions, no `Mcp-Session-Id`, no `initialize`, `server/discover`, no `ping`); separated protocol session, transport connection, and application connection record; revision-keyed lifecycle and cancellation | §9.1, §9.5, §9.6, §9.7, §14.4 |
+| F4 | Cross-document consistency and tests | Updated contracts, module interfaces, diagram edge, trust boundary, threat model, error taxonomy, defaults, test matrix, acceptance criteria, TOC, references | §4.1, §7.1, §7.2, §7.7, §7.12, §13.3, §14.2–14.4, §20, §21, §24 |
+
+---
+
+## 23. Decisions Requiring Human PM Approval
+
+The following decisions are **PROPOSED** and block M0 closure until the PM records a decision.
+Recommendations are given, but the PM owns the choice.
+
+| # | Decision | Options | Recommendation | Blocks |
+|---|---|---|---|---|
+| 1 | Node 26 adoption (D-01) | (a) conditional until tested; (b) support now; (c) defer indefinitely | (a) conditional | M1, M10 |
+| 2 | Node pin and support floor (D-02) | (a) pin 24.24.0, floor 24.15.0; (b) float latest 24.x | (a) | M1 |
+| 3 | DB worker model (D-03) | (a) dedicated worker; (b) separate process; (c) main-thread (rejected) | (a) worker thread | M2 |
+| 4 | Primary DB durability (§8.11) | (a) `synchronous=FULL`; (b) `NORMAL` for speed | (a) FULL | M2 |
+| 5 | Mid-statement cancellation (§8.6) | (a) terminate worker at hard ceiling; (b) no hard ceiling | (a) terminate | M2 |
+| 6 | Isolation levels and fail-closed (D-06) | (a) three levels + fail closed; (b) best-effort everywhere | (a) | M5 |
+| 7 | Android crypto split (D-07) | (a) Ed25519 identity + P-256 TLS; (b) Ed25519 for both | (a) | M8 |
+| 8 | Android `minSdk`/`targetSdk` | `minSdk` **26 (tentative)** / `targetSdk` **TBD** | Confirm `minSdk` 26; determine `targetSdk` after device/toolchain validation | M8 |
+| 9 | Command TTL classes (§10.2) | 24 h / 15 min / 5 min | Approve or tighten | M8 |
+| 10 | Reorder window `W` and gap timeout `T` | 64 / 30 s | Approve or adjust | M8 |
+| 11 | Vault KDF cost (§11.1.3) | N=2^17 default, 2^15 low-RAM | Approve | M3 |
+| 12 | Unattended unlock policy (§11.1.6) | (a) unsupported + locked mode; (b) degraded mode with external secret | (a) with documented degraded option | M3 |
+| 13 | Consent version invalidation (D-09) | (a) bump invalidates grants; (b) migrate grants | (a) | M6 |
+| 14 | Update key model (D-11) | (a) two-tier root+release; (b) single key | (a) | M9 |
+| 15 | Performance targets (D-12) | (a) report-only now; (b) hard gates now | (a), ratify after 3 runs | M10 |
+| 16 | Native helper for `openat2` (D-14) | (a) defer, document `BEST_EFFORT`; (b) add native component | (a) defer | M4/M5 |
+| 17 | MCP revisions (D-13) | (a) `2026-07-28` + `2025-06-18`; (b) latest only | (a) | M4 |
+| 18 | Windows/macOS support level | (a) planned, `BEST_EFFORT`; (b) out of scope | (a) planned | M10 |
+| 19 | Residual risk acceptance (R-01…R-14) | Accept / assign owner / block | Accept with owners for R-01, R-02, R-09 | M10 |
+| 20 | Chief Architect review (GPT-6) | `REQUEST_CHANGES` / `PENDING` recorded (§0.1.1); F1–F4 applied in v1.1.3 | GPT-6 full-document audit of v1.1.3; PM decides whether M0 may close | M0 |
+
+## 24. Appendix C — Authoritative References
+
+All URLs were retrieved on **2026-12-24**. "Specification verification" means the document text was
+checked against the source. It does **not** mean any implementation test was run, and no external
+test suite was executed for this revision.
+
+| Ref | Source | Used for |
+|---|---|---|
+| RFC 8446 | TLS 1.3, §7.5 Exporters | TLS 1.3 exporter construction (`Derive-Secret` + `exporter` label) |
+| RFC 9266 | Channel Bindings for TLS 1.3 | `tls-exporter`: label `EXPORTER-Channel-Binding`, zero-length context, 32 bytes; TLS-version and renegotiation conditions |
+| RFC 5705 | Keying Material Exporters for TLS | Exporter interface for TLS ≤ 1.2 |
+| RFC 5929 | Channel Bindings for TLS | `tls-server-end-point` definition (certificate binding, **not** session binding) |
+| RFC 7627 | Extended Master Secret | Condition for exporter use with TLS < 1.3 |
+| Node.js v24 | `tls.html` → `tlsSocket.exportKeyingMaterial(length, label[, context])` | API name, arguments, OpenSSL backing |
+| OpenSSL | `SSL_export_keying_material` | Semantics behind the Node API |
+| MCP `2026-07-28` | Changelog; Streamable HTTP transport page | Stateless model; removal of sessions, `Mcp-Session-Id`, and `initialize`; `server/discover`; `subscriptions/listen`; MRTR; `ping` removal; `MCP-Protocol-Version` on every POST |
+| MCP `2025-11-25` | Transports; changelog | Session model; `MCP-Protocol-Version` on subsequent requests; Origin 403 |
+| MCP `2025-06-18` | Transports | `MCP-Protocol-Version` on subsequent requests; session model |
+| MCP `2025-03-26` | Transports | Streamable HTTP introduction; sessions; GET stream; resumability |
+| MCP `2024-11-05` | Transports | HTTP+SSE legacy transport |
+
+**Evidence classification**
+
+| Evidence | Class | Scope |
+|---|---|---|
+| RFC / MCP text comparison | Specification verification | Document accuracy only |
+| Node TLS 1.3 exporter probe (§10.4.3) | Local API probe | Node 24.22.3 / OpenSSL 3.5.10 on this host only |
+| Any AC-* or T-* result | **Not run** | All modules remain `PLANNED`; no acceptance test has been executed |
+
+**End of specification.**
+
