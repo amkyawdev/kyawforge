@@ -26,15 +26,15 @@ MCP server များနှင့် ပါးလွှာသော Android co
 
 | အချက် | လက်ရှိ အတည်ပြုနိုင်သော အခြေအနေ |
 |---|---|
-| နောက်ဆုံး သတ်မှတ်ချက် | `KYAWFORGE_FINAL_ARCHITECTURE_v1.3.2-spec.md` |
+| နောက်ဆုံး သတ်မှတ်ချက် | `KYAWFORGE_FINAL_ARCHITECTURE_v1.3.3-spec.md` |
 | သတ်မှတ်ချက် အမျိုးအစား | `DRAFT — ARCHITECTURE SPECIFICATION ONLY` |
 | အကောင်အထည်ဖော်မှု | မရှိပါ — module အားလုံး `PLANNED` |
 | Milestone M0 | **OPEN** |
 | Milestone M1 | **ON HOLD** (PM ညွှန်ကြားချက်အရ) |
 | PM အတည်ပြုချက် | **မရသေးပါ** — §19 checklist မပြီးစီး |
-| Architecture review | v1.3.2 အတွက် review ပေးပို့ထားသည်; ရလဒ်သည် `PENDING` ဖြစ်ပြီး အတည်ပြုချက် မဟုတ်ပါ |
-| အန္တရာယ် မှတ်တမ်း | R-01 မှ R-31 အထိ; တစ်ခုမျှ PM လက်ခံခြင်း မရသေးပါ (`OPEN`) |
-| လိုက်လျောညီထွေ စစ်ဆေးမှု | AC **၃၁၉** ခု (၃၁၉/၃၁၉ ချိတ်ဆက်ပြီး), test definition **၂၄၂** ခု (AC-linked ၂၂၆ + non-AC ၁၆) |
+| Architecture review | v1.3.3 အတွက် review ပေးပို့ထားသည်; ရလဒ်သည် `PENDING` ဖြစ်ပြီး အတည်ပြုချက် မဟုတ်ပါ |
+| အန္တရာယ် မှတ်တမ်း | R-01 မှ R-32 အထိ; တစ်ခုမျှ PM လက်ခံခြင်း မရသေးပါ (`OPEN`) |
+| လိုက်လျောညီထွေ စစ်ဆေးမှု | AC **၃၂၂** ခု (၃၂၂/၃၂၂ ချိတ်ဆက်ပြီး), test definition **၂၄၅** ခု (AC-linked ၂၂၉ + non-AC ၁၆) |
 | စမ်းသပ်မှု / benchmark | မရှိပါ — acceptance test နှင့် benchmark တစ်ခုမျှ မ run ရသေးပါ |
 
 <a id="vision"></a>
@@ -55,7 +55,7 @@ MCP server များနှင့် ပါးလွှာသော Android co
 <a id="architecture"></a>
 ## စာရွက်စာတမ်းဖော်ပြထားသော ဗိသုကာ (Documented Architecture)
 
-အောက်ပါအကြောင်းအရာများသည် v1.3.2-spec ၏ **လိုအပ်ချက်များ** ဖြစ်သည်။ အကောင်အထည်ဖော်မှု အခြေအနေမှာ
+အောက်ပါအကြောင်းအရာများသည် v1.3.3-spec ၏ **လိုအပ်ချက်များ** ဖြစ်သည်။ အကောင်အထည်ဖော်မှု အခြေအနေမှာ
 အားလုံး `PLANNED` ဖြစ်သည်။
 
 ### Runtime နှင့် နည်းပညာ ရွေးချယ်မှုများ (အဆိုပြုထားသည်)
@@ -128,21 +128,21 @@ Dependency စည်းမျဉ်းမှာ အောက်ဘက်သိ�
 | လမ်းကြောင်း | အကြောင်းအရာ | အခြေအနေ |
 |---|---|---|
 | `README.md` | ဤစာရွက်စာတမ်း | Documentation |
-| `KYAWFORGE_FINAL_ARCHITECTURE_v1.1.1-spec.md` … `…v1.3.2-spec.md` | ဗိသုကာ သတ်မှတ်ချက် ဗားရှင်း ၂၂ ခု | DRAFT specification |
-| `KYAWFORGE_v1.1.3_CHANGELOG.md` … `…v1.3.2_CHANGELOG.md` | ဗားရှင်း ၂၀ ခု၏ changelog | Documentation |
-| `KYAWFORGE_v1.1.4_RISKS.md` … `…v1.3.2_RISKS.md` | ဗားရှင်း ၁၉ ခု၏ အန္တရာယ် မှတ်တမ်း | Documentation |
-| `KYAWFORGE_v1.1.4_TRACEABILITY.md` … `…v1.3.2_TRACEABILITY.md` | ဗားရှင်း ၁၉ ခု၏ traceability | Documentation |
+| `KYAWFORGE_FINAL_ARCHITECTURE_v1.1.1-spec.md` … `…v1.3.3-spec.md` | ဗိသုကာ သတ်မှတ်ချက် ဗားရှင်း ၂၃ ခု | DRAFT specification |
+| `KYAWFORGE_v1.1.3_CHANGELOG.md` … `…v1.3.3_CHANGELOG.md` | ဗားရှင်း ၂၁ ခု၏ changelog | Documentation |
+| `KYAWFORGE_v1.1.4_RISKS.md` … `…v1.3.3_RISKS.md` | ဗားရှင်း ၂၀ ခု၏ အန္တရာယ် မှတ်တမ်း | Documentation |
+| `KYAWFORGE_v1.1.4_TRACEABILITY.md` … `…v1.3.3_TRACEABILITY.md` | ဗားရှင်း ၂၀ ခု၏ traceability | Documentation |
 | `KYAWFORGE_v1.1.2_VERIFICATION.md`၊ `KYAWFORGE_v1.1.3_VERIFICATION.md` | စာရွက်စာတမ်း စစ်ဆေးမှု မှတ်တမ်း ၂ ခု | Documentation checks only |
 | `KYAWFORGE_v1.1.2_PATCH_NOTES.md` | v1.1.2 patch မှတ်စု | Documentation |
 
-လက်ရှိ root တွင် Markdown ဖိုင် **၈၄ ဖိုင်** ရှိပြီး ၎င်းတို့အားလုံးသည် စာရွက်စာတမ်းများ ဖြစ်သည်။
+လက်ရှိ root တွင် Markdown ဖိုင် **၈၈ ဖိုင်** ရှိပြီး ၎င်းတို့အားလုံးသည် စာရွက်စာတမ်းများ ဖြစ်သည်။
 `package.json`၊ `pnpm-workspace.yaml`၊ `tsconfig.base.json`၊ `LICENSE`၊ `SECURITY.md`၊ `AGENTS.md`၊
 source directory သို့မဟုတ် CI workflow မရှိပါ။
 
-သတ်မှတ်ချက်၏ ဖော်ပြချက်အရ v1.3.2 သည် v1.3.1 နှင့် ၎င်းမတိုင်မီ ဗားရှင်းများကို supersede လုပ်သည်။
-v1.3.2 သည် R-26 clock continuity ကို ရိုးသားစွာ ပြန်လည် သတ်မှတ်သည် — ဆက်တိုက် အချိန် တိုးတက်မှုကို
-သိမ်းဆည်းထားသော high-water ဖြင့် အပြည့်အဝ မစစ်ဆေးနိုင်ကြောင်း ဖော်ပြပြီး restart တွင် lease အားလုံးကို
-invalid လုပ်သော run-scoped rule ကို ထည့်သွင်းထားသည်။ TBD များ မပိတ်သေးပါ။
+သတ်မှတ်ချက်၏ ဖော်ပြချက်အရ v1.3.3 သည် v1.3.2 နှင့် ၎င်းမတိုင်မီ ဗားရှင်းများကို supersede လုပ်သည်။
+v1.3.3 သည် restore လုပ်ခြင်းကို ပုံမှန် recovery အဖြစ် မထားတော့ဘဲ `RESTORE_QUARANTINE` အခြေအနေဖြင့်
+စစ်ဆေးမှု မပြီးမချင်း ဝန်ဆောင်မှု အားလုံးကို ရပ်တန့်ထားသည်။ Database အတွင်းမှ marker များဖြင့်
+restore freshness ကို မသက်သေနိုင်ကြောင်း ရိုးသားစွာ ဖော်ပြထားသည်။ TBD များ မပိတ်သေးပါ။
 ဗားရှင်း တစ်ခုချင်းစီ၏ ပြောင်းလဲမှုနှင့် စစ်ဆေးမှု အသေးစိတ်ကို သက်ဆိုင်ရာ `CHANGELOG`၊ `RISKS` နှင့်
 `TRACEABILITY` ဖိုင်များတွင် ကြည့်နိုင်သည်။
 
@@ -165,13 +165,13 @@ cd kyawforge
 
 ပထမဆုံး ဖတ်ရန် အကြံပြုသော အစီအစဉ်မှာ-
 
-1. [`KYAWFORGE_FINAL_ARCHITECTURE_v1.3.2-spec.md`](KYAWFORGE_FINAL_ARCHITECTURE_v1.3.2-spec.md) — နောက်ဆုံး သတ်မှတ်ချက်။
-2. [`KYAWFORGE_v1.3.2_CHANGELOG.md`](KYAWFORGE_v1.3.2_CHANGELOG.md) — နောက်ဆုံး ပြောင်းလဲမှု။
-3. [`KYAWFORGE_v1.3.2_RISKS.md`](KYAWFORGE_v1.3.2_RISKS.md) — ကျန်ရှိနေသော အန္တရာယ်များ။
-4. [`KYAWFORGE_v1.3.2_TRACEABILITY.md`](KYAWFORGE_v1.3.2_TRACEABILITY.md) — လိုက်လျောညီထွေ စစ်ဆေးနိုင်မှု။
+1. [`KYAWFORGE_FINAL_ARCHITECTURE_v1.3.3-spec.md`](KYAWFORGE_FINAL_ARCHITECTURE_v1.3.3-spec.md) — နောက်ဆုံး သတ်မှတ်ချက်။
+2. [`KYAWFORGE_v1.3.3_CHANGELOG.md`](KYAWFORGE_v1.3.3_CHANGELOG.md) — နောက်ဆုံး ပြောင်းလဲမှု။
+3. [`KYAWFORGE_v1.3.3_RISKS.md`](KYAWFORGE_v1.3.3_RISKS.md) — ကျန်ရှိနေသော အန္တရာယ်များ။
+4. [`KYAWFORGE_v1.3.3_TRACEABILITY.md`](KYAWFORGE_v1.3.3_TRACEABILITY.md) — လိုက်လျောညီထွေ စစ်ဆေးနိုင်မှု။
 
-သတ်မှတ်ချက်တွင် acceptance criteria **၃၁၉** ခုနှင့် test definition **၂၄၂** ခုကို ဖော်ပြထားသည်
-(AC-linked ၂၂၆ ခု၊ non-AC verification ၁၆ ခု)။
+သတ်မှတ်ချက်တွင် acceptance criteria **၃၂၂** ခုနှင့် test definition **၂၄၅** ခုကို ဖော်ပြထားသည်
+(AC-linked ၂၂၉ ခု၊ non-AC verification ၁၆ ခု)။
 ၎င်းတို့သည် **သတ်မှတ်ချက်များသာ** ဖြစ်ပြီး မ run ရသေးပါ။ မည်သည့် AC သို့မဟုတ် test မျှ
 အောင်မြင်သည်ဟု မဆိုနိုင်ပါ။
 
@@ -193,7 +193,7 @@ PM လက်ခံခြင်း မဟုတ်ပါ။
 
 လက်ရှိ အုပ်ချုပ်မှု အခြေအနေ-
 
-- **M0 OPEN** — v1.3.2 အတွက် review မပြီးသေးပါ; PM ဆုံးဖြတ်ချက် ၂၁–၂၆ လည်ပ် မပြီးပါ။
+- **M0 OPEN** — v1.3.3 အတွက် review မပြီးသေးပါ; PM ဆုံးဖြတ်ချက် ၂၁–၂၆ လည်ပတ် မပြီးပါ။
 - **M1 ON HOLD** — PM ညွှန်ကြားချက်အရ ရပ်ထားသည်။
 - **PM approval pending** — §19 checklist ကို PM က လက်မှတ် မထိုးရသေးပါ။
 - ဆုံးဖြတ်ချက် D-01 မှ D-15 နှင့် §23 ရှိ ဆုံးဖြတ်ချက်များသည် `PROPOSED` သာ ဖြစ်သည်။
@@ -244,10 +244,10 @@ PM လက်ခံခြင်း မဟုတ်ပါ။
 
 ### Repository စာရွက်စာတမ်းများ
 
-- [နောက်ဆုံး ဗိသုကာ သတ်မှတ်ချက် (v1.3.2)](KYAWFORGE_FINAL_ARCHITECTURE_v1.3.2-spec.md)
-- [v1.3.2 Changelog](KYAWFORGE_v1.3.2_CHANGELOG.md)
-- [v1.3.2 Risks](KYAWFORGE_v1.3.2_RISKS.md)
-- [v1.3.2 Traceability](KYAWFORGE_v1.3.2_TRACEABILITY.md)
+- [နောက်ဆုံး ဗိသုကာ သတ်မှတ်ချက် (v1.3.3)](KYAWFORGE_FINAL_ARCHITECTURE_v1.3.3-spec.md)
+- [v1.3.3 Changelog](KYAWFORGE_v1.3.3_CHANGELOG.md)
+- [v1.3.3 Risks](KYAWFORGE_v1.3.3_RISKS.md)
+- [v1.3.3 Traceability](KYAWFORGE_v1.3.3_TRACEABILITY.md)
 - [v1.1.2 Verification](KYAWFORGE_v1.1.2_VERIFICATION.md)
 - [v1.1.3 Verification](KYAWFORGE_v1.1.3_VERIFICATION.md)
 
@@ -259,7 +259,7 @@ PM လက်ခံခြင်း မဟုတ်ပါ။
 
 ---
 
-**စာရွက်စာတမ်း အခြေအနေ:** ဤ README ကို `2026-12-24` တွင် v1.3.2 စာရွက်စာတမ်းများနှင့်
+**စာရွက်စာတမ်း အခြေအနေ:** ဤ README ကို `2026-12-24` တွင် v1.3.3 စာရွက်စာတမ်းများနှင့်
 repository အတွင်း ဖိုင်/လင့် တည်ရှိမှုအပေါ် အခြေခံ၍ ပြင်ဆင်ထားသည်။ ၎င်းသည် စာရွက်စာတမ်း စစ်ဆေးမှုသာ
 ဖြစ်ပြီး build၊ runtime၊ benchmark သို့မဟုတ် ထုတ်ကုန် စမ်းသပ်မှု မဟုတ်ပါ။ M0 ပိတ်ခြင်း၊ M1 ခွင့်ပြုခြင်း
 သို့မဟုတ် PM အတည်ပြုချက်ကို ဤ README က မကြေညာပါ။
